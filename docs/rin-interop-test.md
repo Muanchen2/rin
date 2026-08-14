@@ -132,5 +132,9 @@ rin scope --central D:\Temp\测试用\2026-8-14\central   # 场景 B 清理前�
   改用 `--content` 从 stdin 管道传入（`echo 内容 | rin remember ...`，注意 echo 编码）。
 - **分支名禁大写/下划线/中文**：分支用 `agent-x/exp-1` 这种格式，id 可以用中文。
 - **主分支名**：是 git 默认的 `master` 或 `main`，用 `rin branch --current` 动态获取，别硬编码。
+- **Git Bash 路径风格**：rin 的 `--central`/工作目录参数只认 Windows 风格路径
+  （`D:\Temp\...`）。Git Bash 的 `/d/Temp/...` 会被 Node 按字面量解析到当前盘的
+  `\d\Temp\...`（显示 saved 但写到错误位置）。Git Bash 下用 `D:\Temp\...` 或
+  `cygpath -w /d/Temp/...` 转换后再传。
 - **测试目录别用真实 central**：场景 B 的 `--central` 一定要指向 `D:\Temp\测试用\2026-8-14\central`，
   不要省略（省略会写到真实 `~/.dsh/memory`）。
