@@ -17,10 +17,16 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "node --test",
-    "stress": "node scripts/concurrency-stress.ts"
+    "stress": "node scripts/concurrency-stress.ts",
+    "build:sea": "node scripts/build-sea.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
+    "esbuild": "^0.28.2",
+    "postject": "^1.0.0-alpha.6",
     "typescript": "^5.8.0"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true
   }
 }

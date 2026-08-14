@@ -34,17 +34,21 @@ harness 集成保留为"智能前端"，本仓库是存储核心的独立实现�
 - 测试：55 个用例全绿（GitBackend 15 + MemoryService 25 + CLI 端到端 15），
   全部真实 git。CLI 测试 spawn 真进程、用临时 cwd 与临时 `--central`，不碰真实 store。
 
-分发（阶段 4a）：已 `npm i -g .` 全局安装，`rin` 命令本机任意目录可用
-（bin 指向 src/cli.ts，依赖 Node ≥ 24 原生 TS）。发布 npm registry 与 Node SEA
-单文件待定（包名 `rin` 已被占用，发布需用 `rin-cli`）。
+分发（阶段 4）：已 `npm i -g .` 全局安装（`rin` 命令，Node ≥ 24 原生 TS）+
+**Node SEA 单文件 `rin.exe`**（`npm run build:sea` 构建，esbuild bundle → SEA blob →
+postject 注入，约 89 MB 内嵌 Node 运行时，目标机免 Node——但仍需 git 在 PATH）。
+exe 已实测：读写/search --json/remove/script 系列全通，script run 的 stderr 与
+退出码透传正常。
 
-环境要求：Node ≥ 24（原生 TypeScript type-stripping，无需编译即可跑测试）。
+环境要求：Node ≥ 24（开发）；运行 exe 免 Node，需 git 在 PATH。
 
 ## 命令
 
 ```sh
 npm run typecheck   # tsc --noEmit
 npm test            # node --test（真实 git 冒烟）
+npm run stress      # 并发压测（pure/mixed）
+npm run build:sea   # 构建 rin.exe（SEA 单文件）
 rin <command>       # 全局安装后直接使用；开发期也可 node src/cli.ts <command>
 ```
 

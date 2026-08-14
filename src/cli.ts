@@ -166,8 +166,12 @@ function shortRev(revision: string): string {
   return revision.slice(0, 12)
 }
 
-/** Read the package version from package.json next to this file. */
+/** Compile-time version injected by the SEA build (esbuild define). */
+declare const __RIN_VERSION__: string | undefined
+
+/** Read the package version: injected at SEA build time, else package.json. */
 function readPackageVersion(): string {
+  if (typeof __RIN_VERSION__ === 'string' && __RIN_VERSION__ !== '') return __RIN_VERSION__
   try {
     const path = join(dirname(fileURLToPath(import.meta.url)), '..', 'package.json')
     const parsed: { version?: string } = JSON.parse(readFileSync(path, 'utf8'))
@@ -442,7 +446,11 @@ async function dispatch(ctx: CommandContext, command: string, args: readonly str
   }
 }
 
-async function main(): Promise<void> {
+/**
+ * The CLI entry point. Exported (instead of a bare top-level `await main()`)
+ * so the SEA bundle can call it from a CommonJS-compatible wrapper.
+ */
+export async function runCli(): Promise<void> {
   let parsed: ParsedArgs
   try {
     parsed = parseArgs(process.argv.slice(2))
@@ -474,4 +482,10 @@ async function main(): Promise<void> {
   }
 }
 
-await main()
+// Auto-run when this file is the entry point (node src/cli.ts, the npm bin
+// shim, and the test suite's spawns) — but NOT inside the SEA bundle, where
+// src/sea-entry.ts calls runCli() explicitly.
+import { pathToFileURL } from 'node:url'
+if (process.argv[1] !== undefined && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  void runCli()
+}
