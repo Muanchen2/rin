@@ -154,13 +154,50 @@ export class GitBackend {
     // `--follow` keeps the trace across renames, so a memory moved into a
     // hierarchy directory keeps its pre-move history.
     const result = await this.git(dir, ['log', '--follow', '--format=%H%x00%cI%x00%s%x00', '--', relPath])
+    return this.parseLog(result)
+  }
+
+  /**
+   * Read the complete commit history of a store, newest first — the
+   * repository-level counterpart of {@link logFile}.
+   * @param dir - the memory store directory.
+   * @returns one entry per commit; empty when the store has no commits.
+   */
+  async logAll(dir: string): Promise<Array<{ revision: string; at: string; message: string }>> {
+    const result = await this.git(dir, ['log', '--format=%H%x00%cI%x00%s%x00'])
+    return this.parseLog(result)
+  }
+
+  /**
+   * The unified diff of one store-relative file between two revisions.
+   * @param dir - the memory store directory.
+   * @param relPath - store-relative path.
+   * @param fromRev - the older revision.
+   * @param toRev - the newer revision.
+   * @returns the diff text, or undefined when git reports no diff.
+   */
+  async diffFile(dir: string, relPath: string, fromRev: string, toRev: string): Promise<string | undefined> {
+    const result = await this.git(dir, ['diff', `${fromRev}..${toRev}`, '--', relPath])
+    return result.code === 0 ? result.stdout : undefined
+  }
+
+  /**
+   * Parse a `%H%x00%cI%x00%s%x00` log output into entries, newest first.
+   *
+   * Git emits one record per line with a trailing newline, so records are
+   * split on `\n` first and NUL fields within each line; this keeps the
+   * newline separator out of the first hash of every record after the first.
+   */
+  private parseLog(result: GitResult): Array<{ revision: string; at: string; message: string }> {
     if (result.code !== 0 || result.stdout === '') return []
-    const fields = result.stdout.split('\0')
     const entries: Array<{ revision: string; at: string; message: string }> = []
-    for (let index = 0; index + 2 < fields.length; index += 3) {
-      const revision = fields[index]
-      const at = fields[index + 1]
-      const message = fields[index + 2]
+    for (const line of result.stdout.split('\n')) {
+      const clean = line.endsWith('\r') ? line.slice(0, -1) : line
+      if (clean === '') continue
+      const fields = clean.split('\0')
+      const revision = fields[0]
+      const at = fields[1]
+      const message = fields[2]
       if (revision !== undefined && at !== undefined && message !== undefined) {
         entries.push({ revision, at, message })
       }

@@ -77,11 +77,11 @@ function serializeWrite<T>(task: () => Promise<T>): Promise<T> {
  */
 export class MemoryService {
   private readonly git: GitBackend
-  private readonly centralRoot: string
+  private readonly centralRootDir: string
 
   constructor(git: GitBackend, options: { centralRoot?: string } = {}) {
     this.git = git
-    this.centralRoot = options.centralRoot ?? join(homedir(), '.dsh', 'memory')
+    this.centralRootDir = options.centralRoot ?? join(homedir(), '.dsh', 'memory')
   }
 
   /**
@@ -156,9 +156,9 @@ export class MemoryService {
       const hits = await this.searchAt(store, query)
       if (hits.length > 0) found.push({ store, hits })
     }
-    if (await this.storeHasCommits(this.centralRoot)) {
-      const hits = await this.searchAt(this.centralRoot, query)
-      if (hits.length > 0) found.push({ store: this.centralRoot, hits })
+    if (await this.storeHasCommits(this.centralRootDir)) {
+      const hits = await this.searchAt(this.centralRootDir, query)
+      if (hits.length > 0) found.push({ store: this.centralRootDir, hits })
     }
     return found
   }
@@ -264,8 +264,8 @@ export class MemoryService {
       if (!(await this.storeHasCommits(store))) continue
       chain.push({ store, ids: await this.listMarkdownIds(store) })
     }
-    if (await this.storeHasCommits(this.centralRoot)) {
-      chain.push({ store: this.centralRoot, ids: await this.listMarkdownIds(this.centralRoot) })
+    if (await this.storeHasCommits(this.centralRootDir)) {
+      chain.push({ store: this.centralRootDir, ids: await this.listMarkdownIds(this.centralRootDir) })
     }
     return chain
   }
@@ -282,8 +282,8 @@ export class MemoryService {
       if (!(await this.storeHasCommits(store))) continue
       chain.push({ store, scope: 'workspace', nodes: await this.loadStoreNodes(store, 'workspace') })
     }
-    if (await this.storeHasCommits(this.centralRoot)) {
-      chain.push({ store: this.centralRoot, scope: 'central', nodes: await this.loadStoreNodes(this.centralRoot, 'central') })
+    if (await this.storeHasCommits(this.centralRootDir)) {
+      chain.push({ store: this.centralRootDir, scope: 'central', nodes: await this.loadStoreNodes(this.centralRootDir, 'central') })
     }
     return chain
   }
@@ -304,8 +304,8 @@ export class MemoryService {
       const found = await this.readNodeAt(store, relPath, id, 'workspace')
       if (found !== undefined) return found
     }
-    if (await this.storeHasCommits(this.centralRoot)) {
-      return this.readNodeAt(this.centralRoot, relPath, id, 'central')
+    if (await this.storeHasCommits(this.centralRootDir)) {
+      return this.readNodeAt(this.centralRootDir, relPath, id, 'central')
     }
     return undefined
   }
@@ -359,7 +359,24 @@ export class MemoryService {
     }))
   }
 
-  /** Resolve the git store directory for a scope, creating and initializing it when absent. */
+  /** The resolved central store directory (never created by this getter). */
+  centralRoot(): string {
+    return this.centralRootDir
+  }
+
+  /**
+   * Resolve the store directory for a scope, creating and initializing it when
+   * absent — the explicit `init` entry point.
+   * @param scope - which store to ensure.
+   * @param workspace - workspace path (used only for `scope: 'workspace'`).
+   * @returns the store directory.
+   */
+  async ensureStore(scope: MemoryScope, workspace: string | undefined): Promise<string> {
+    return this.resolveStore(scope, workspace)
+  }
+
+  /**
+   * Resolve the git store directory for a scope, creating and initializing it when absent. */
   private async resolveStore(scope: MemoryScope, workspace: string | undefined): Promise<string> {
     const dir = this.storeDir(scope, workspace)
     await this.git.ensureRepo(dir)
@@ -368,7 +385,7 @@ export class MemoryService {
 
   /** Resolve the git store directory for a scope. */
   private storeDir(scope: MemoryScope, workspace: string | undefined): string {
-    if (scope === 'central') return this.centralRoot
+    if (scope === 'central') return this.centralRootDir
     if (workspace === undefined || workspace === '') {
       throw new Error('memory: a workspace path is required for the workspace store')
     }

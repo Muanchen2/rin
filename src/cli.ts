@@ -1,0 +1,458 @@
+#!/usr/bin/env node
+/**
+ * `rin` — standalone memory CLI, like git for cross-session project experience.
+ *
+ * Output contract: success prints data to stdout and exits 0; failure prints
+ * an error to stderr and exits non-zero. `--json` switches to pure structured
+ * output (JSON on stdout, `{"error": ...}` on stderr for failures). The
+ * workspace store is `<cwd>/.dsh-memory`; the central store is
+ * `~/.dsh/memory` unless `--central` overrides it.
+ *
+ * @module rin/cli
+ */
+
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { dirname, join } from 'node:path'
+
+import { GitBackend } from './git-backend.ts'
+import { MemoryService } from './memory-service.ts'
+import { createNodeSpawn } from './node-spawn.ts'
+import type { ChainStore, MemoryScope, MergeResult, SearchHit } from './types.ts'
+
+const CWD = process.cwd()
+
+const VERSION = readPackageVersion()
+
+/** Exit codes: 0 success, 1 runtime failure, 2 usage error. */
+const EXIT_FAILURE = 1
+const EXIT_USAGE = 2
+
+const USAGE = `rin ${VERSION} — memory for agents, like git.
+
+Usage:
+  rin <command> [args] [options]
+  rin --json <command> [args]   structured output for machines
+
+Commands:
+  remember <id> [-t <title>] [-m <message>] [--content <text>]   write a node (content: --content, else stdin)
+  read <id>                                                     read a node and its timeline
+  list [--prefix <p>]                                           list node ids
+  search <query>                                                search stores; without --scope, the cwd chain + central
+  timeline <id>                                                 change history of a node
+  branch <name> | branch --current                              create a branch, or show the current one
+  branches                                                      list branches
+  checkout <name>                                               switch branch
+  merge <from> [--ours|--theirs]                                merge a branch into the current one
+  archive <id>                                                  move a node out of the active catalogue
+  unarchive <id>                                                restore an archived node
+  remove <id>                                                   permanently delete a node
+  log                                                           repository commit history
+  diff <id>                                                     diff a node's last change
+  init                                                          ensure the store exists
+  scope                                                         show the cwd ancestor store chain
+  help                                                          show this help
+  version                                                       show the version
+
+Options:
+  --scope <workspace|central>   which store to operate on (default: workspace = cwd)
+  --central <dir>               override the central store location (default ~/.dsh/memory)
+  --json                        machine-readable JSON output
+  -h, --help                    show help
+  -v, --version                 show version`
+
+/** One parsed command line. */
+interface ParsedArgs {
+  readonly json: boolean
+  readonly help: boolean
+  readonly version: boolean
+  readonly scope: MemoryScope | undefined
+  readonly central: string | undefined
+  readonly options: Record<string, string>
+  readonly flags: Set<string>
+  readonly command: string | undefined
+  readonly positional: string[]
+}
+
+/** Parse argv into a command, positionals, and a whitelist of options. */
+function parseArgs(argv: readonly string[]): ParsedArgs {
+  const options: Record<string, string> = {}
+  const flags = new Set<string>()
+  const positional: string[] = []
+  let command: string | undefined
+  let scope: MemoryScope | undefined
+  let central: string | undefined
+
+  const takeValue = (name: string, inline: string | undefined, index: number): { value: string; next: number } => {
+    if (inline !== undefined) return { value: inline, next: index }
+    const value = argv[index + 1]
+    if (value === undefined) throw new UsageError(`option --${name} requires a value`)
+    return { value, next: index + 1 }
+  }
+
+  for (let index = 0; index < argv.length; index++) {
+    const arg = argv[index]!
+    if (arg === '--') {
+      positional.push(...argv.slice(index + 1))
+      break
+    }
+    if (arg === '--json') { flags.add('json'); continue }
+    if (arg === '-h' || arg === '--help') { flags.add('help'); continue }
+    if (arg === '-v' || arg === '--version') { flags.add('version'); continue }
+    if (arg === '--ours') { flags.add('ours'); continue }
+    if (arg === '--theirs') { flags.add('theirs'); continue }
+    if (arg === '--current') { flags.add('current'); continue }
+    if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1)) {
+      const eq = arg.indexOf('=')
+      const name = arg.slice(arg.startsWith('--') ? 2 : 1, eq < 0 ? undefined : eq)
+      const inline = eq < 0 ? undefined : arg.slice(eq + 1)
+      if (name === 'scope') {
+        const { value, next } = takeValue(name, inline, index)
+        if (value !== 'workspace' && value !== 'central') {
+          throw new UsageError('--scope must be "workspace" or "central"')
+        }
+        scope = value
+        index = next
+        continue
+      }
+      const longName = name === 't' ? 'title' : name === 'm' ? 'message' : name
+      if (longName === 'central' || longName === 'title' || longName === 'message' || longName === 'content' || longName === 'prefix') {
+        const { value, next } = takeValue(name, inline, index)
+        options[longName] = value
+        if (longName === 'central') central = value
+        index = next
+        continue
+      }
+      throw new UsageError(`unknown option --${name}`)
+    }
+    if (command === undefined) command = arg
+    else positional.push(arg)
+  }
+  return { json: flags.has('json'), help: flags.has('help'), version: flags.has('version'), scope, central, options, flags, command, positional }
+}
+
+/** A command-line usage error: reported to stderr with exit code 2. */
+class UsageError extends Error {}
+
+/** Write the success output: human text or JSON, plus a trailing newline. */
+function out(json: boolean, human: () => string, data: unknown): void {
+  process.stdout.write(`${json ? JSON.stringify(data, null, 2) : human()}\n`)
+}
+
+/** Write the failure output to stderr and set the exit code. */
+function fail(json: boolean, code: number, message: string): never {
+  process.stderr.write(`${json ? JSON.stringify({ error: message }) : `rin: ${message}`}\n`)
+  process.exitCode = code
+  throw new ExitSignal()
+}
+
+/** Thrown to stop the CLI after the exit code is set. */
+class ExitSignal {}
+
+function shortRev(revision: string): string {
+  return revision.slice(0, 12)
+}
+
+/** Read the package version from package.json next to this file. */
+function readPackageVersion(): string {
+  try {
+    const path = join(dirname(fileURLToPath(import.meta.url)), '..', 'package.json')
+    const parsed: { version?: string } = JSON.parse(readFileSync(path, 'utf8'))
+    return parsed.version ?? '0.0.0'
+  } catch {
+    return '0.0.0'
+  }
+}
+
+/** Read all of stdin as UTF-8 (used for `remember` content). */
+async function readStdin(): Promise<string> {
+  let text = ''
+  for await (const chunk of process.stdin) text += chunk.toString()
+  return text
+}
+
+interface CommandContext {
+  readonly service: MemoryService
+  readonly git: GitBackend
+  readonly json: boolean
+  readonly scope: MemoryScope
+  readonly explicitScope: boolean
+  readonly options: Record<string, string>
+  readonly flags: Set<string>
+}
+
+/** Resolve the workspace argument for service calls. */
+function workspaceOf(scope: MemoryScope): string | undefined {
+  return scope === 'workspace' ? CWD : undefined
+}
+
+async function cmdRemember(ctx: CommandContext, args: readonly string[]): Promise<void> {
+  const id = args[0]
+  if (id === undefined) fail(ctx.json, EXIT_USAGE, 'remember requires a node id')
+  const title = ctx.options.title ?? id
+  let content = ctx.options.content
+  if (content === undefined) {
+    if (process.stdin.isTTY === true) {
+      fail(ctx.json, EXIT_USAGE, 'remember content: pass --content <text> or pipe it via stdin')
+    }
+    content = await readStdin()
+  }
+  if (content.trim() === '') fail(ctx.json, EXIT_USAGE, 'remember content must not be empty')
+  const result = await ctx.service.remember(ctx.scope, workspaceOf(ctx.scope), {
+    id,
+    title,
+    content,
+    message: ctx.options.message,
+  })
+  out(
+    ctx.json,
+    () => `saved ${id} (${result.timeline[0]?.revision === undefined ? '?' : shortRev(result.timeline[0]!.revision)})`,
+    result,
+  )
+}
+
+async function cmdRead(ctx: CommandContext, args: readonly string[]): Promise<void> {
+  const id = args[0]
+  if (id === undefined) fail(ctx.json, EXIT_USAGE, 'read requires a node id')
+  const found = await ctx.service.read(ctx.scope, workspaceOf(ctx.scope), id)
+  if (found === undefined) fail(ctx.json, EXIT_FAILURE, `no memory "${id}"`)
+  out(
+    ctx.json,
+    () => `# ${found.node.title}\n\n${found.node.content}`,
+    found,
+  )
+}
+
+async function cmdList(ctx: CommandContext): Promise<void> {
+  const ids = await ctx.service.list(ctx.scope, workspaceOf(ctx.scope), ctx.options.prefix)
+  if (ids.length === 0) {
+    if (ctx.json) process.stdout.write('[]\n')
+    return
+  }
+  out(ctx.json, () => ids.join('\n'), ids)
+}
+
+async function cmdSearch(ctx: CommandContext, args: readonly string[]): Promise<void> {
+  const query = args[0]
+  if (query === undefined || query === '') fail(ctx.json, EXIT_USAGE, 'search requires a query')
+  if (!ctx.explicitScope) {
+    // default: search the whole ancestor chain + central store
+    const found = await ctx.service.searchChain(CWD, query)
+    if (found.length === 0) return
+    if (ctx.json) {
+      out(ctx.json, () => '', found.map(entry => ({ store: entry.store, hits: entry.hits })))
+      return
+    }
+    const lines: string[] = []
+    for (const entry of found) {
+      lines.push(entry.store)
+      for (const hit of entry.hits) lines.push(formatHit(hit))
+    }
+    process.stdout.write(`${lines.join('\n')}\n`)
+    return
+  }
+  const hits = await ctx.service.search(ctx.scope, workspaceOf(ctx.scope), query)
+  out(ctx.json, () => hits.map(formatHit).join('\n'), hits)
+}
+
+function formatHit(hit: SearchHit): string {
+  return `  ${hit.id} (${hit.matchCount}): ${hit.snippet}`
+}
+
+async function cmdTimeline(ctx: CommandContext, args: readonly string[]): Promise<void> {
+  const id = args[0]
+  if (id === undefined) fail(ctx.json, EXIT_USAGE, 'timeline requires a node id')
+  const entries = await ctx.service.timeline(ctx.scope, workspaceOf(ctx.scope), id)
+  out(
+    ctx.json,
+    () => entries.map(entry => `${shortRev(entry.revision)}  ${entry.at}  ${entry.action}  ${entry.message}`).join('\n'),
+    entries,
+  )
+}
+
+async function cmdBranch(ctx: CommandContext, args: readonly string[]): Promise<void> {
+  if (ctx.flags.has('current')) {
+    const current = await ctx.service.currentBranch(ctx.scope, workspaceOf(ctx.scope))
+    out(ctx.json, () => current ?? '(none)', current ?? null)
+    return
+  }
+  const name = args[0]
+  if (name === undefined) fail(ctx.json, EXIT_USAGE, 'branch requires a name, or use --current')
+  const result = await ctx.service.branch(ctx.scope, workspaceOf(ctx.scope), name)
+  out(ctx.json, () => `on ${result.branch}`, result)
+}
+
+async function cmdBranches(ctx: CommandContext): Promise<void> {
+  const names = await ctx.service.listBranches(ctx.scope, workspaceOf(ctx.scope))
+  if (names.length === 0) {
+    if (ctx.json) process.stdout.write('[]\n')
+    return
+  }
+  out(ctx.json, () => names.join('\n'), names)
+}
+
+async function cmdCheckout(ctx: CommandContext, args: readonly string[]): Promise<void> {
+  const name = args[0]
+  if (name === undefined) fail(ctx.json, EXIT_USAGE, 'checkout requires a branch name')
+  const result = await ctx.service.checkout(ctx.scope, workspaceOf(ctx.scope), name)
+  out(ctx.json, () => `on ${result.branch}`, result)
+}
+
+async function cmdMerge(ctx: CommandContext, args: readonly string[]): Promise<void> {
+  const from = args[0]
+  if (from === undefined) fail(ctx.json, EXIT_USAGE, 'merge requires a branch name')
+  const strategy = ctx.flags.has('theirs') ? 'theirs' : ctx.flags.has('ours') ? 'ours' : undefined
+  const result = await ctx.service.merge(ctx.scope, workspaceOf(ctx.scope), from, strategy)
+  const render = (r: MergeResult): string => {
+    const lines: string[] = []
+    if (r.merged.length > 0) lines.push(`merged: ${r.merged.join(', ')}`)
+    for (const conflict of r.conflicts) lines.push(`conflict: ${conflict.id}`)
+    if (lines.length === 0) lines.push('nothing to merge')
+    return lines.join('\n')
+  }
+  out(ctx.json, () => render(result), result)
+}
+
+async function cmdArchive(ctx: CommandContext, args: readonly string[]): Promise<void> {
+  const id = args[0]
+  if (id === undefined) fail(ctx.json, EXIT_USAGE, 'archive requires a node id')
+  const result = await ctx.service.archive(ctx.scope, workspaceOf(ctx.scope), id)
+  out(ctx.json, () => `archived ${id} → ${result.id}`, result)
+}
+
+async function cmdUnarchive(ctx: CommandContext, args: readonly string[]): Promise<void> {
+  const id = args[0]
+  if (id === undefined) fail(ctx.json, EXIT_USAGE, 'unarchive requires a node id')
+  const result = await ctx.service.unarchive(ctx.scope, workspaceOf(ctx.scope), id)
+  out(ctx.json, () => `restored ${result.id}`, result)
+}
+
+async function cmdRemove(ctx: CommandContext, args: readonly string[]): Promise<void> {
+  const id = args[0]
+  if (id === undefined) fail(ctx.json, EXIT_USAGE, 'remove requires a node id')
+  await ctx.service.remove(ctx.scope, workspaceOf(ctx.scope), id)
+  out(ctx.json, () => `removed ${id}`, { removed: id })
+}
+
+async function cmdLog(ctx: CommandContext): Promise<void> {
+  const dir = storeDirOf(ctx)
+  const entries = await ctx.git.logAll(dir)
+  if (entries.length === 0) {
+    if (ctx.json) process.stdout.write('[]\n')
+    return
+  }
+  out(
+    ctx.json,
+    () => entries.map(entry => `${shortRev(entry.revision)}  ${entry.at}  ${entry.message}`).join('\n'),
+    entries,
+  )
+}
+
+async function cmdDiff(ctx: CommandContext, args: readonly string[]): Promise<void> {
+  const id = args[0]
+  if (id === undefined) fail(ctx.json, EXIT_USAGE, 'diff requires a node id')
+  const dir = storeDirOf(ctx)
+  const entries = await ctx.service.timeline(ctx.scope, workspaceOf(ctx.scope), id)
+  if (entries.length === 0) fail(ctx.json, EXIT_FAILURE, `no memory "${id}"`)
+  if (entries.length < 2) {
+    out(ctx.json, () => `${id}: created once, nothing to diff`, { id, diff: '' })
+    return
+  }
+  const from = entries[1]!.revision
+  const diff = await ctx.git.diffFile(dir, `${id}.md`, from, 'HEAD')
+  out(ctx.json, () => diff ?? '', { id, diff: diff ?? '' })
+}
+
+/** The store directory for the context's scope (workspace = cwd). */
+function storeDirOf(ctx: CommandContext): string {
+  return ctx.scope === 'central' ? ctx.service.centralRoot() : join(CWD, '.dsh-memory')
+}
+
+async function cmdInit(ctx: CommandContext): Promise<void> {
+  const dir = await ctx.service.ensureStore(ctx.scope, workspaceOf(ctx.scope))
+  out(ctx.json, () => `initialized ${dir}`, { store: dir })
+}
+
+async function cmdScope(ctx: CommandContext): Promise<void> {
+  const stores = await ctx.service.ancestorStores(CWD)
+  const central = ctx.service.centralRoot()
+  const chain: ChainStore[] = stores.map(store => ({ store, ids: [] }))
+  if (ctx.json) {
+    const entries = [
+      ...chain.map(store => ({ store: store.store, kind: 'workspace' as const })),
+      { store: central, kind: 'central' as const },
+    ]
+    out(ctx.json, () => '', entries)
+    return
+  }
+  const lines = chain.map(store => store.store)
+  lines.push(central)
+  process.stdout.write(`${lines.join('\n')}\n`)
+}
+
+/** Dispatch a parsed command line to its handler. */
+async function dispatch(ctx: CommandContext, command: string, args: readonly string[]): Promise<void> {
+  switch (command) {
+    case 'remember': return cmdRemember(ctx, args)
+    case 'read': return cmdRead(ctx, args)
+    case 'list': return cmdList(ctx)
+    case 'search': return cmdSearch(ctx, args)
+    case 'timeline': return cmdTimeline(ctx, args)
+    case 'branch': return cmdBranch(ctx, args)
+    case 'branches': return cmdBranches(ctx)
+    case 'checkout': return cmdCheckout(ctx, args)
+    case 'merge': return cmdMerge(ctx, args)
+    case 'archive': return cmdArchive(ctx, args)
+    case 'unarchive': return cmdUnarchive(ctx, args)
+    case 'remove': return cmdRemove(ctx, args)
+    case 'log': return cmdLog(ctx)
+    case 'diff': return cmdDiff(ctx, args)
+    case 'init': return cmdInit(ctx)
+    case 'scope': return cmdScope(ctx)
+    case 'help': process.stdout.write(`${USAGE}\n`); return
+    case 'version': process.stdout.write(`${VERSION}\n`); return
+    default: fail(ctx.json, EXIT_USAGE, `unknown command "${command}" — run "rin help"`)
+  }
+}
+
+async function main(): Promise<void> {
+  let parsed: ParsedArgs
+  try {
+    parsed = parseArgs(process.argv.slice(2))
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    process.stderr.write(`rin: ${message}\n`)
+    process.exitCode = EXIT_USAGE
+    return
+  }
+  if (parsed.version) {
+    process.stdout.write(`${VERSION}\n`)
+    return
+  }
+  if (parsed.help || parsed.command === undefined) {
+    process.stdout.write(`${USAGE}\n`)
+    return
+  }
+  const git = new GitBackend(createNodeSpawn())
+  const service = new MemoryService(git, {
+    centralRoot: parsed.central,
+  })
+  const ctx: CommandContext = {
+    service,
+    git,
+    json: parsed.json,
+    scope: parsed.scope ?? 'workspace',
+    explicitScope: parsed.scope !== undefined,
+    options: parsed.options,
+    flags: parsed.flags,
+  }
+  try {
+    await dispatch(ctx, parsed.command, parsed.positional)
+  } catch (error) {
+    if (error instanceof ExitSignal) return
+    const message = error instanceof Error ? error.message : String(error)
+    fail(parsed.json, EXIT_FAILURE, message)
+  }
+}
+
+await main()

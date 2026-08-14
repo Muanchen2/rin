@@ -5,6 +5,12 @@
   "private": true,
   "type": "module",
   "license": "MIT",
+  "bin": {
+    "rin": "src/cli.ts"
+  },
+  "files": [
+    "src"
+  ],
   "engines": {
     "node": ">=24"
   },

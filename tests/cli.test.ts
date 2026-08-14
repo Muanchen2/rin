@@ -1,0 +1,319 @@
+/**
+ * End-to-end smoke tests for the `rin` CLI: spawn real `node src/cli.ts`
+ * processes in temp directories and assert on stdout/stderr/exit codes.
+ * A temp `--central` root keeps the real `~/.dsh/memory` untouched.
+ */
+
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+const CLI = fileURLToPath(new URL('../src/cli.ts', import.meta.url))
+
+interface CliResult {
+  code: number | null
+  stdout: string
+  stderr: string
+}
+
+interface CliEnv {
+  cwd: string
+  central: string
+}
+
+function runCli(args: readonly string[], env: CliEnv, input?: string): CliResult {
+  const result = spawnSync(process.execPath, [CLI, ...args], {
+    cwd: env.cwd,
+    input,
+    encoding: 'utf8',
+    env: { ...process.env },
+    windowsHide: true,
+  })
+  return { code: result.status, stdout: result.stdout, stderr: result.stderr }
+}
+
+/** Parse stdout as JSON (for --json runs). */
+function asJson(result: CliResult): unknown {
+  assert.equal(result.code, 0, `expected exit 0, got ${result.code}: ${result.stderr}`)
+  return JSON.parse(result.stdout)
+}
+
+async function makeEnv(): Promise<CliEnv & { cleanup: () => Promise<void> }> {
+  const root = await mkdtemp(join(tmpdir(), 'rin-cli-'))
+  const cwd = join(root, 'ws')
+  const central = join(root, 'central')
+  await mkdir(cwd, { recursive: true })
+  return { cwd, central, cleanup: () => rm(root, { recursive: true, force: true }) }
+}
+
+test('help and version exit 0', async () => {
+  const env = await makeEnv()
+  try {
+    const help = runCli(['help'], env)
+    assert.equal(help.code, 0)
+    assert.match(help.stdout, /Usage:/)
+    assert.match(help.stdout, /remember <id>/)
+    const noArgs = runCli([], env)
+    assert.equal(noArgs.code, 0)
+    assert.match(noArgs.stdout, /Usage:/)
+    const version = runCli(['--version'], env)
+    assert.equal(version.code, 0)
+    assert.match(version.stdout.trim(), /^\d+\.\d+\.\d+$/)
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('unknown command and unknown option exit 2', async () => {
+  const env = await makeEnv()
+  try {
+    const bad = runCli(['frobnicate'], env)
+    assert.equal(bad.code, 2)
+    assert.match(bad.stderr, /unknown command/)
+    const badOpt = runCli(['list', '--nope'], env)
+    assert.equal(badOpt.code, 2)
+    assert.match(badOpt.stderr, /unknown option/)
+    const missing = runCli(['remember'], env)
+    assert.equal(missing.code, 2)
+    assert.match(missing.stderr, /remember requires a node id/)
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('remember/read roundtrip with Chinese content (--json)', async () => {
+  const env = await makeEnv()
+  try {
+    const saved = runCli(['remember', 'bugfix/alpha', '-t', '修复 Alpha', '-m', '第一版', '--content', '修复了崩溃（ ´ ▽ ` ）'], env)
+    assert.equal(saved.code, 0, saved.stderr)
+    assert.match(saved.stdout, /saved bugfix\/alpha/)
+
+    const read = runCli(['read', 'bugfix/alpha', '--json'], env)
+    const parsed = asJson(read) as { node: { id: string; title: string; content: string; scope: string }; timeline: Array<{ action: string; message: string }> }
+    assert.equal(parsed.node.id, 'bugfix/alpha')
+    assert.equal(parsed.node.title, '修复 Alpha')
+    assert.equal(parsed.node.content, '修复了崩溃（ ´ ▽ ` ）')
+    assert.equal(parsed.node.scope, 'workspace')
+    assert.equal(parsed.timeline.length, 1)
+    assert.equal(parsed.timeline[0]!.action, 'created')
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('remember reads content from stdin', async () => {
+  const env = await makeEnv()
+  try {
+    const saved = runCli(['remember', 'from-stdin', '-t', 'Stdin'], env, 'content via stdin')
+    assert.equal(saved.code, 0, saved.stderr)
+    const read = runCli(['read', 'from-stdin', '--json'], env)
+    const parsed = asJson(read) as { node: { content: string } }
+    assert.equal(parsed.node.content, 'content via stdin')
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('read of a missing id fails with exit 1 and a stderr message', async () => {
+  const env = await makeEnv()
+  try {
+    const result = runCli(['read', 'ghost'], env)
+    assert.equal(result.code, 1)
+    assert.match(result.stderr, /no memory "ghost"/)
+    const jsonResult = runCli(['read', 'ghost', '--json'], env)
+    assert.equal(jsonResult.code, 1)
+    assert.deepEqual(JSON.parse(jsonResult.stderr), { error: 'no memory "ghost"' })
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('list starts empty and reports ids after writes, with prefix filter', async () => {
+  const env = await makeEnv()
+  try {
+    assert.equal(runCli(['list'], env).stdout, '')
+    runCli(['remember', 'a', '--content', 'x'], env)
+    runCli(['remember', 'dir/b', '--content', 'y'], env)
+    assert.equal(runCli(['list'], env).stdout, 'a\ndir/b\n')
+    assert.equal(runCli(['list', '--prefix', 'dir/'], env).stdout, 'dir/b\n')
+    assert.deepEqual(asJson(runCli(['list', '--json'], env)), ['a', 'dir/b'])
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('search without --scope walks the cwd chain, JSON keeps store grouping', async () => {
+  const env = await makeEnv()
+  try {
+    runCli(['remember', 'note', '-t', 'Note', '--content', 'needle in workspace'], env)
+    const hits = asJson(runCli(['search', 'needle', '--json'], env)) as Array<{ store: string; hits: Array<{ id: string; matchCount: number }> }>
+    assert.equal(hits.length, 1)
+    assert.equal(hits[0]!.store, join(env.cwd, '.dsh-memory'))
+    assert.equal(hits[0]!.hits[0]!.id, 'note')
+    // human output contains the store path and the hit
+    const human = runCli(['search', 'needle'], env)
+    assert.match(human.stdout, /needle in workspace/)
+    // explicit --scope workspace searches only that store
+    const scoped = asJson(runCli(['search', 'needle', '--scope', 'workspace', '--json'], env)) as Array<{ id: string }>
+    assert.equal(scoped.length, 1)
+    assert.equal(scoped[0]!.id, 'note')
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('central store works with --scope central and a custom --central root', async () => {
+  const env = await makeEnv()
+  try {
+    const saved = runCli(['remember', 'tool/git', '-t', 'Git', '--content', 'D:\\Software\\Utilities\\git', '--scope', 'central', '--central', env.central], env)
+    assert.equal(saved.code, 0, saved.stderr)
+    const read = runCli(['read', 'tool/git', '--scope', 'central', '--central', env.central, '--json'], env)
+    const parsed = asJson(read) as { node: { content: string } }
+    assert.equal(parsed.node.content, 'D:\\Software\\Utilities\\git')
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('timeline shows created then updated, newest first', async () => {
+  const env = await makeEnv()
+  try {
+    runCli(['remember', 't', '-t', 'T', '-m', 'first', '--content', 'v1'], env)
+    runCli(['remember', 't', '-t', 'T', '-m', 'second', '--content', 'v2'], env)
+    const parsed = asJson(runCli(['timeline', 't', '--json'], env)) as Array<{ action: string; message: string }>
+    assert.deepEqual(parsed.map(entry => entry.message), ['second', 'first'])
+    assert.equal(parsed[0]!.action, 'updated')
+    assert.equal(parsed[1]!.action, 'created')
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('branch lifecycle: create, list, current, checkout, merge', async () => {
+  const env = await makeEnv()
+  try {
+    runCli(['remember', 'base', '--content', 'base'], env)
+    const main = runCli(['branch', '--current'], env).stdout.trim()
+    assert.notEqual(main, '')
+
+    assert.equal(runCli(['branch', 'feature'], env).code, 0)
+    assert.equal(runCli(['branch', '--current'], env).stdout.trim(), 'feature')
+    assert.equal(runCli(['branches'], env).stdout, `${[main, 'feature'].sort().join('\n')}\n`)
+    runCli(['remember', 'added', '--content', 'new work'], env)
+
+    assert.equal(runCli(['checkout', main], env).code, 0)
+    const merged = asJson(runCli(['merge', 'feature', '--json'], env)) as { merged: string[]; conflicts: unknown[] }
+    assert.deepEqual(merged.conflicts, [])
+    assert.deepEqual(merged.merged, ['added'])
+    assert.equal(runCli(['read', 'added', '--json'], env).code, 0)
+
+    // invalid branch name is rejected before touching git
+    const bad = runCli(['branch', 'UPPER'], env)
+    assert.equal(bad.code, 1)
+    assert.match(bad.stderr, /branch name/)
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('archive hides from list, unarchive restores', async () => {
+  const env = await makeEnv()
+  try {
+    runCli(['remember', 'old', '--content', 'stale'], env)
+    assert.equal(runCli(['archive', 'old'], env).stdout.trim(), 'archived old → archive/old')
+    assert.equal(runCli(['list'], env).stdout, '')
+    assert.equal(runCli(['list', '--prefix', 'archive/'], env).stdout, 'archive/old\n')
+    assert.equal(runCli(['unarchive', 'old'], env).stdout.trim(), 'restored old')
+    assert.equal(runCli(['list'], env).stdout, 'old\n')
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('remove deletes a node', async () => {
+  const env = await makeEnv()
+  try {
+    runCli(['remember', 'gone', '--content', 'x'], env)
+    assert.equal(runCli(['remove', 'gone'], env).stdout.trim(), 'removed gone')
+    assert.equal(runCli(['list'], env).stdout, '')
+    const again = runCli(['remove', 'gone'], env)
+    assert.equal(again.code, 1)
+    assert.match(again.stderr, /no memory "gone" to remove/)
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('log lists commits, diff shows the last change', async () => {
+  const env = await makeEnv()
+  try {
+    runCli(['remember', 'd', '-t', 'D', '-m', 'create d', '--content', 'v1'], env)
+    const log1 = runCli(['log'], env)
+    assert.equal(log1.code, 0)
+    assert.match(log1.stdout, /create d/)
+    // single version: nothing to diff
+    const noDiff = runCli(['diff', 'd'], env)
+    assert.equal(noDiff.code, 0)
+    assert.match(noDiff.stdout, /nothing to diff/)
+    runCli(['remember', 'd', '-t', 'D', '-m', 'update d', '--content', 'v2'], env)
+    const diff = asJson(runCli(['diff', 'd', '--json'], env)) as { id: string; diff: string }
+    assert.equal(diff.id, 'd')
+    assert.match(diff.diff, /-v1/)
+    assert.match(diff.diff, /\+v2/)
+    const jsonLog = asJson(runCli(['log', '--json'], env)) as Array<{ message: string }>
+    assert.equal(jsonLog.length, 2)
+    assert.equal(jsonLog[0]!.message, 'update d')
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('init and scope report the store chain', async () => {
+  const env = await makeEnv()
+  try {
+    const init = runCli(['init'], env)
+    assert.equal(init.code, 0)
+    assert.match(init.stdout, /initialized .*\.dsh-memory/)
+    runCli(['remember', 'x', '--content', 'x'], env)
+    const scope = runCli(['scope'], env)
+    assert.equal(scope.code, 0)
+    assert.ok(scope.stdout.includes(join(env.cwd, '.dsh-memory')), scope.stdout)
+    const jsonScope = asJson(runCli(['scope', '--json', '--central', env.central], env)) as Array<{ store: string; kind: string }>
+    assert.ok(jsonScope.some(entry => entry.kind === 'workspace'))
+    assert.ok(jsonScope.some(entry => entry.kind === 'central' && entry.store === env.central))
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('merge conflict reports both sides, then --ours reconciles', async () => {
+  const env = await makeEnv()
+  try {
+    runCli(['remember', 'same', '--content', 'base'], env)
+    const main = runCli(['branch', '--current'], env).stdout.trim()
+    runCli(['branch', 'other'], env)
+    runCli(['remember', 'same', '--content', 'other side'], env)
+    runCli(['checkout', main], env)
+    runCli(['remember', 'same', '--content', 'main side'], env)
+    const conflicted = asJson(runCli(['merge', 'other', '--json'], env)) as {
+      merged: string[]
+      conflicts: Array<{ id: string; toContent: string; fromContent: string }>
+    }
+    assert.deepEqual(conflicted.merged, [])
+    assert.equal(conflicted.conflicts.length, 1)
+    assert.match(conflicted.conflicts[0]!.toContent, /main side/)
+    assert.match(conflicted.conflicts[0]!.fromContent, /other side/)
+    // reconcile, then resolve with --ours
+    runCli(['remember', 'same', '--content', 'combined'], env)
+    const resolved = asJson(runCli(['merge', 'other', '--ours', '--json'], env)) as { merged: string[]; conflicts: unknown[] }
+    assert.deepEqual(resolved.conflicts, [])
+    const read = asJson(runCli(['read', 'same', '--json'], env)) as { node: { content: string } }
+    assert.equal(read.node.content, 'combined')
+  } finally {
+    await env.cleanup()
+  }
+})
