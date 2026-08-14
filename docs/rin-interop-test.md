@@ -13,15 +13,15 @@
 
 1. 建测试目录（所有 agent 共用）：
    ```
-   D:\rin-interop-test\          # 场景 A：共享 workspace
-   D:\rin-interop-test\central   # 场景 B：共享 central store
+   D:\Temp\测试用\2026-8-14\          # 场景 A：共享 workspace
+   D:\Temp\测试用\2026-8-14\central   # 场景 B：共享 central store
    ```
 2. 每个 agent 取一个代号（kebab-case，小写），本包示例：`claude`、`cursor`、`other`。
    所有节点 id 用 `agent-<代号>/...` 前缀，避免互相覆盖。
 
 ## 场景 A：共享 workspace（同一 cwd）
 
-所有 agent 在 `D:\rin-interop-test` 目录下执行命令（cwd 相同 → 同一 `.dsh-memory`）。
+所有 agent 在 `D:\Temp\测试用\2026-8-14` 目录下执行命令（cwd 相同 → 同一 `.dsh-memory`）。
 
 ### T1 基础（每个 agent 独立完成）
 
@@ -57,10 +57,10 @@ rin timeline agent-claude/hello        # 期望：2 条记录，author 时间不
 
 ```sh
 rin remember agent-<代号>/note -t "<代号> 的 central 笔记" \
-  --content "跨目录写入 central store" --scope central --central D:\rin-interop-test\central
-rin read agent-<代号>/note --scope central --central D:\rin-interop-test\central
-rin search "central 笔记" --scope central --central D:\rin-interop-test\central --json
-rin read agent-cursor/note --scope central --central D:\rin-interop-test\central   # 读别人的
+  --content "跨目录写入 central store" --scope central --central D:\Temp\测试用\2026-8-14\central
+rin read agent-<代号>/note --scope central --central D:\Temp\测试用\2026-8-14\central
+rin search "central 笔记" --scope central --central D:\Temp\测试用\2026-8-14\central --json
+rin read agent-cursor/note --scope central --central D:\Temp\测试用\2026-8-14\central   # 读别人的
 ```
 
 ## 场景 C：JSON 契约与错误处理（每个 agent 都要过）
@@ -92,7 +92,7 @@ rin remove agent-<代号>/中文节点        # 清理
 ```sh
 rin remove agent-<代号>/hello          # 删自己创建的节点（含接力节点）
 rin list                               # 期望：只剩其他 agent 未清理的，最后全部清空
-rin scope --central D:\rin-interop-test\central   # 场景 B 清理前先 list 再逐个 remove
+rin scope --central D:\Temp\测试用\2026-8-14\central   # 场景 B 清理前先 list 再逐个 remove
 ```
 
 ## 验收清单
@@ -120,5 +120,5 @@ rin scope --central D:\rin-interop-test\central   # 场景 B 清理前先 list �
   改用 `--content` 从 stdin 管道传入（`echo 内容 | rin remember ...`，注意 echo 编码）。
 - **分支名禁大写/下划线/中文**：分支用 `agent-x/exp-1` 这种格式，id 可以用中文。
 - **主分支名**：是 git 默认的 `master` 或 `main`，用 `rin branch --current` 动态获取，别硬编码。
-- **测试目录别用真实 central**：场景 B 的 `--central` 一定要指向 `D:\rin-interop-test\central`，
+- **测试目录别用真实 central**：场景 B 的 `--central` 一定要指向 `D:\Temp\测试用\2026-8-14\central`，
   不要省略（省略会写到真实 `~/.dsh/memory`）。
