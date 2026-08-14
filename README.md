@@ -42,6 +42,20 @@ exe 已实测：读写/search --json/remove/script 系列全通，script run 的
 
 环境要求：Node ≥ 24（开发）；运行 exe 免 Node，需 git 在 PATH。
 
+## 目录结构
+
+```
+Rin/
+├── src/            # 源码（cli、memory-service、git-backend、script-cmd、embedded-git…）
+├── tests/          # 测试（node --test，62 用例）
+├── scripts/        # 构建脚本（build-sea.mjs）与压测（concurrency-stress.ts）
+├── docs/           # AGENT-GUIDE.md（接入指南，内嵌进 exe）、rin-interop-test.md（跨 agent 测试任务包）
+├── rin-dist/       # 唯一分发物：rin.exe（126MB 单文件，自解压内嵌 MinGit）
+├── dist/           # 构建中间产物（自动生成，勿手改）
+├── .cache/         # MinGit 缓存（build 用）
+└── .dsh-memory/    # 本项目的 workspace 记忆库（独立 git 仓库）
+```
+
 ## 命令
 
 ```sh
