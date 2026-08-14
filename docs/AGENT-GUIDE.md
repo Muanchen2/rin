@@ -126,6 +126,9 @@ rin remember --scope central env/git-tool-path -t "Git 路径" --content "D:\...
 ## 给新会话的推荐开场
 
 1. 运行 `rin guide`（即本指南）了解规则
-2. 运行 `rin list` + `rin scope` 看当前项目记忆链
-3. 读相关记忆（`rin read <id>`）和交接单（`rin list --prefix handoff/`）
+2. 运行 **`rin status`**——项目记忆总览：记忆数、最近动态、**未完成交接单**、建议
+3. 读相关记忆（`rin read <id>`）和交接单（`rin read handoff/xxx`）
 4. 开始工作；有结论及时 `rin remember` 沉淀
+
+> 每次会话开始先 `rin status`，就像 git 项目先 `git status` 一样——它是进入记忆工作流
+> 的入口，即使没有 harness 等前端，agent 也能借此看到项目记忆全貌。

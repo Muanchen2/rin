@@ -12,7 +12,7 @@
  */
 
 import { spawn } from 'node:child_process'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync, writeSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
@@ -53,6 +53,7 @@ Commands:
   log                                                           repository commit history
   diff <id>                                                     diff a node's last change
   init [--memory-only]                                     ensure memory store (+ code git repo by default)
+  status                                                        project memory overview (run at session start)
   scope                                                         show the cwd ancestor store chain
   script add <path> [-t <title>] [-d <desc>] [-m <message>]    register a script file
   script list                                                   list registered scripts
@@ -449,6 +450,48 @@ async function cmdInit(ctx: CommandContext): Promise<void> {
   process.stdout.write(`initialized memory store: ${dir}\n`)
   if (codeRepo !== undefined) process.stdout.write(`initialized code repo: ${codeRepo}\n`)
   process.stdout.write('next: record the first memory with `rin remember <id> -t <标题> --content <内容>`\n')
+  process.stdout.write('      or run `rin status` to see the project memory overview\n')
+}
+
+/**
+ * `rin status` — the project memory overview, the "git status" of memories.
+ * This is the entry point that keeps agents inside the memory workflow even
+ * without a harness front-end: memory count, recent activity, open handoffs,
+ * current branch, and a gentle nudge on what to do next.
+ */
+async function cmdStatus(ctx: CommandContext): Promise<void> {
+  const ids = await ctx.service.list(ctx.scope, ctx.workspaceOf())
+  const handoffs = ids.filter(id => id.startsWith('handoff/'))
+  const branch = await ctx.service.currentBranch(ctx.scope, ctx.workspaceOf())
+  const log = await ctx.git.logAll(
+    ctx.scope === 'central' ? ctx.service.centralRoot() : join(CWD, '.dsh-memory'),
+  )
+  const recent = log.slice(0, 5).map(entry => ({ at: entry.at, message: entry.message }))
+  if (ctx.json) {
+    out(ctx.json, () => '', {
+      store: ctx.scope === 'central' ? ctx.service.centralRoot() : join(CWD, '.dsh-memory'),
+      memoryCount: ids.length,
+      handoffs,
+      branch: branch ?? null,
+      recent,
+    })
+    return
+  }
+  process.stdout.write(`rin status — ${CWD}\n`)
+  process.stdout.write(`记忆: ${ids.length} 条${handoffs.length > 0 ? `（含 ${handoffs.length} 条交接单）` : ''}\n`)
+  if (branch !== undefined) process.stdout.write(`分支: ${branch}\n`)
+  if (recent.length > 0) {
+    process.stdout.write('最近动态:\n')
+    for (const entry of recent) {
+      const short = entry.message.length > 60 ? `${entry.message.slice(0, 60)}…` : entry.message
+      process.stdout.write(`  ${entry.at.slice(0, 16).replace('T', ' ')}  ${short}\n`)
+    }
+  }
+  if (handoffs.length > 0) {
+    process.stdout.write('交接单（建议先衔接）:\n')
+    for (const id of handoffs) process.stdout.write(`  ${id}\n`)
+  }
+  process.stdout.write('建议: 新会话先 `rin read <交接单>` 衔接，或 `rin list` 浏览全部记忆\n')
 }
 
 /** Run git in cwd with inherited stdio; returns the exit code. */
@@ -491,7 +534,22 @@ async function cmdScope(ctx: CommandContext): Promise<void> {
 async function cmdGit(ctx: CommandContext, args: readonly string[]): Promise<void> {
   // undefined from resolveGitBinary means "rely on git on PATH".
   const gitBinary = (await resolveGitBinary()) ?? 'git'
-  const sub = args[0]
+  // The git subcommand: the first non-option argument, skipping value-taking
+  // options (`-c <name>=<value>`, `-C <dir>`, …) whose values are not
+  // subcommands.
+  let sub: string | undefined
+  const valueOptions = new Set(['-c', '-C', '--git-dir', '--work-tree'])
+  for (let index = 0; index < args.length; index++) {
+    const token = args[index]!
+    if (valueOptions.has(token)) {
+      index += 1
+      continue
+    }
+    if (!token.startsWith('-')) {
+      sub = token
+      break
+    }
+  }
 
   // Locate the code repository root containing cwd (empty when not in a repo).
   const repoRoot = await runGitCwd(gitBinary, ['rev-parse', '--show-toplevel'])
@@ -520,6 +578,12 @@ async function cmdGit(ctx: CommandContext, args: readonly string[]): Promise<voi
     child.on('close', resolvePromise)
   })
   process.exitCode = code ?? 1
+  // Nudge: after a successful commit, remind the agent to also record memory.
+  // writeSync guarantees the hint lands before the process exits (an async
+  // stderr.write can be dropped once the event loop drains).
+  if (sub === 'commit' && code === 0) {
+    writeSync(2, '✓ committed. 别忘了沉淀记忆: rin remember <id> -t <标题> --content <内容>\n')
+  }
 }
 
 /** Run git in cwd, capturing stdout; undefined on failure. */
@@ -576,6 +640,7 @@ async function dispatch(ctx: CommandContext, command: string, args: readonly str
     case 'log': return cmdLog(ctx)
     case 'diff': return cmdDiff(ctx, args)
     case 'init': return cmdInit(ctx)
+    case 'status': return cmdStatus(ctx)
     case 'scope': return cmdScope(ctx)
     case 'git': return cmdGit(ctx, args)
     case 'script': return cmdScript(ctx, args)

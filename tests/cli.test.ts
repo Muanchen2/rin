@@ -482,9 +482,29 @@ test('rin git passes args through to the available git', async () => {
     assert.equal(runCli(['git', 'add', 'code.txt'], env).code, 0)
     const commit = runCli(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-m', 'first'], env)
     assert.equal(commit.code, 0, commit.stderr)
+    // the memory nudge fires after a successful commit
+    assert.match(commit.stderr, /沉淀记忆/)
     const log = runCli(['git', 'log', '--oneline'], env)
     assert.equal(log.code, 0)
     assert.match(log.stdout, /first/)
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('rin status shows the project memory overview and handoffs', async () => {
+  const env = await makeEnv()
+  try {
+    runCli(['remember', 'alpha', '-t', 'A', '--content', 'x'], env)
+    runCli(['remember', 'handoff/next', '-t', 'Next', '--content', '交接'], env)
+    const status = runCli(['status'], env)
+    assert.equal(status.code, 0, status.stderr)
+    assert.match(status.stdout, /记忆: 2 条/)
+    assert.match(status.stdout, /handoff\/next/)
+    assert.match(status.stdout, /建议/)
+    const json = asJson(runCli(['status', '--json'], env)) as { memoryCount: number; handoffs: string[] }
+    assert.equal(json.memoryCount, 2)
+    assert.deepEqual(json.handoffs, ['handoff/next'])
   } finally {
     await env.cleanup()
   }
