@@ -6,7 +6,7 @@
 
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -514,6 +514,36 @@ test('rin git isolates memory from the code repository (privacy guard)', async (
     const push = runCli(['git', 'push', 'origin', 'main'], env)
     assert.equal(push.code, 1)
     assert.match(push.stderr, /refusing to push: memory files/)
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('rin init initializes memory + code repo + isolation; --memory-only skips the code repo', async () => {
+  const env = await makeEnv()
+  try {
+    const init = runCli(['init'], env)
+    assert.equal(init.code, 0, init.stderr)
+    // code repository created
+    const inside = runCli(['git', 'rev-parse', '--is-inside-work-tree'], env)
+    assert.equal(inside.code, 0, inside.stderr)
+    assert.equal(inside.stdout.trim(), 'true')
+    // memory store created and isolated
+    assert.ok((await stat(join(env.cwd, '.dsh-memory'))).isDirectory())
+    assert.match(await readFile(join(env.cwd, '.gitignore'), 'utf8'), /\.dsh-memory\//)
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('rin init --memory-only creates the store without a code repo', async () => {
+  const env = await makeEnv()
+  try {
+    const init = runCli(['init', '--memory-only'], env)
+    assert.equal(init.code, 0, init.stderr)
+    assert.ok((await stat(join(env.cwd, '.dsh-memory'))).isDirectory())
+    const inside = runCli(['git', 'rev-parse', '--is-inside-work-tree'], env)
+    assert.notEqual(inside.stdout.trim(), 'true')
   } finally {
     await env.cleanup()
   }

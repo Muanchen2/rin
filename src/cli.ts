@@ -52,7 +52,7 @@ Commands:
   remove <id>                                                   permanently delete a node
   log                                                           repository commit history
   diff <id>                                                     diff a node's last change
-  init                                                          ensure the store exists
+  init [--memory-only]                                     ensure memory store (+ code git repo by default)
   scope                                                         show the cwd ancestor store chain
   script add <path> [-t <title>] [-d <desc>] [-m <message>]    register a script file
   script list                                                   list registered scripts
@@ -113,6 +113,7 @@ function parseArgs(argv: readonly string[]): ParsedArgs {
     if (arg === '--ours') { flags.add('ours'); continue }
     if (arg === '--theirs') { flags.add('theirs'); continue }
     if (arg === '--current') { flags.add('current'); continue }
+    if (arg === '--memory-only') { flags.add('memory-only'); continue }
     if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1)) {
       const eq = arg.indexOf('=')
       const name = arg.slice(arg.startsWith('--') ? 2 : 1, eq < 0 ? undefined : eq)
@@ -421,8 +422,41 @@ function storeDirOf(ctx: CommandContext): string {
 }
 
 async function cmdInit(ctx: CommandContext): Promise<void> {
-  const dir = await ctx.service.ensureStore(ctx.scope, workspaceOf(ctx.scope))
-  out(ctx.json, () => `initialized ${dir}`, { store: dir })
+  const dir = await ctx.service.ensureStore(ctx.scope, ctx.workspaceOf())
+  // Also initialize a code git repository for the project by default, so an
+  // agent that runs `rin init` gets memory + code version control in one
+  // step. Use --memory-only to skip the code repo.
+  let codeRepo: string | undefined
+  if (ctx.scope !== 'central' && !ctx.flags.has('memory-only')) {
+    const gitBinary = (await resolveGitBinary()) ?? 'git'
+    const inside = await runGitCwd(gitBinary, ['rev-parse', '--is-inside-work-tree'])
+    if (inside !== 'true') {
+      const initCode = await runGitInherit(gitBinary, ['init'])
+      if (initCode !== 0) {
+        process.stderr.write('rin: warning: git init for the code repository failed\n')
+      }
+    }
+    const repoRoot = await runGitCwd(gitBinary, ['rev-parse', '--show-toplevel'])
+    if (repoRoot !== undefined) {
+      await ensureMemoryIgnored(gitBinary, repoRoot)
+      codeRepo = repoRoot
+    }
+  }
+  if (ctx.json) {
+    out(ctx.json, () => '', { store: dir, codeRepo })
+    return
+  }
+  process.stdout.write(`initialized memory store: ${dir}\n`)
+  if (codeRepo !== undefined) process.stdout.write(`initialized code repo: ${codeRepo}\n`)
+}
+
+/** Run git in cwd with inherited stdio; returns the exit code. */
+async function runGitInherit(gitBinary: string, args: readonly string[]): Promise<number | null> {
+  return new Promise(resolve => {
+    const child = spawn(gitBinary, [...args], { cwd: CWD, stdio: 'inherit', windowsHide: true })
+    child.on('error', () => resolve(1))
+    child.on('close', resolve)
+  })
 }
 
 async function cmdScope(ctx: CommandContext): Promise<void> {
