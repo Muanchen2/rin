@@ -20,11 +20,16 @@ harness 集成保留为"智能前端"，本仓库是存储核心的独立实现�
   listChain/loadChain/readChain/searchChain）+ nodePath/branchNameError 校验 +
   写锁：进程内 serializeWrite（文件变更+commit 原子化）+ **跨进程写锁**
   （temp 目录 `rin-<hash>.lock`，30s 陈旧回收——多 agent 并发写同一 store 安全）。
-- `src/cli.ts` — `rin` 可执行程序：17 个子命令（remember/read/list/search/timeline/
-  branch/branches/checkout/merge/archive/unarchive/remove/log/diff/init/scope/help/
-  version），人类可读与 `--json` 双输出；成功 → stdout + exit 0，失败 → stderr +
-  非零 exit（`--json` 时 stderr 为 `{"error": ...}`），错误路径无崩溃栈泄漏；
-  workspace = cwd，central = `~/.dsh/memory`（`--central` 可覆盖）。
+- `src/cli.ts` — `rin` 可执行程序：22 个子命令（remember/read/list/search/timeline/
+  branch/branches/checkout/merge/archive/unarchive/remove/log/diff/init/scope/
+  script add|list|show|run|rm|refresh/help/version），人类可读与 `--json` 双输出；
+  成功 → stdout + exit 0，失败 → stderr + 非零 exit（`--json` 时 stderr 为
+  `{"error": ...}`），错误路径无崩溃栈泄漏；workspace = cwd，
+  central = `~/.dsh/memory`（`--central` 可覆盖）。
+- `src/script-cmd.ts` — 测试/工具脚本管理：登记（路径/大小/修改时间/描述，
+  存为 `scripts/<name>` 记忆节点）、列出、查看（含文件当前状态）、按扩展名选
+  解释器执行（node/python/powershell/bash/cmd）、撤销登记、刷新检测失效文件。
+  脚本文件本身不动，登记带 git 历史 + 全文搜索，harness 侧也可读。
 - `src/types.ts` / `src/index.ts` — 数据模型与聚合导出。
 - 测试：55 个用例全绿（GitBackend 15 + MemoryService 25 + CLI 端到端 15），
   全部真实 git。CLI 测试 spawn 真进程、用临时 cwd 与临时 `--central`，不碰真实 store。
