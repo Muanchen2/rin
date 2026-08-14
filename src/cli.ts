@@ -12,7 +12,7 @@
  */
 
 import { spawn } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
@@ -447,10 +447,35 @@ async function cmdScope(ctx: CommandContext): Promise<void> {
  * through verbatim. Lets any machine use rin.exe as a git for project code
  * without installing git (or Node). Git's own output contract (stdout/stderr/
  * exit code) is preserved.
+ *
+ * PRIVACY GUARD: memory stores (`.dsh-memory`) must never leak into a code
+ * repository that may be pushed to a public remote. Before `add`, the code
+ * repo's .gitignore is made to ignore `.dsh-memory/`; before `push`, any
+ * already-tracked memory file is detected and the push is refused.
  */
 async function cmdGit(ctx: CommandContext, args: readonly string[]): Promise<void> {
   // undefined from resolveGitBinary means "rely on git on PATH".
   const gitBinary = (await resolveGitBinary()) ?? 'git'
+  const sub = args[0]
+
+  // Locate the code repository root containing cwd (empty when not in a repo).
+  const repoRoot = await runGitCwd(gitBinary, ['rev-parse', '--show-toplevel'])
+
+  if (sub === 'add' && repoRoot !== undefined) {
+    await ensureMemoryIgnored(gitBinary, repoRoot)
+  }
+  if (sub === 'push' && repoRoot !== undefined) {
+    const tracked = await runGitCwd(gitBinary, ['ls-files'])
+    if (tracked !== undefined && tracked.split('\n').some(path => /(^|\/)\.dsh-memory\//.test(path))) {
+      fail(
+        ctx.json,
+        EXIT_FAILURE,
+        'refusing to push: memory files (.dsh-memory/) are tracked by this code repository — ' +
+        'remove them first (rin git rm -r --cached .dsh-memory), then retry',
+      )
+    }
+  }
+
   const code = await new Promise<number | null>(resolvePromise => {
     const child = spawn(gitBinary, [...args], { stdio: 'inherit', windowsHide: true })
     child.on('error', error => {
@@ -460,6 +485,42 @@ async function cmdGit(ctx: CommandContext, args: readonly string[]): Promise<voi
     child.on('close', resolvePromise)
   })
   process.exitCode = code ?? 1
+}
+
+/** Run git in cwd, capturing stdout; undefined on failure. */
+async function runGitCwd(gitBinary: string, args: readonly string[]): Promise<string | undefined> {
+  return new Promise(resolve => {
+    const child = spawn(gitBinary, [...args], { cwd: CWD, windowsHide: true })
+    let stdout = ''
+    child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString() })
+    child.stderr.resume()
+    child.on('error', () => resolve(undefined))
+    child.on('close', code => resolve(code === 0 ? stdout.trim() : undefined))
+  })
+}
+
+/**
+ * Make the code repository at `repoRoot` ignore `.dsh-memory/`, appending to
+ * its .gitignore when the pattern is not already present (any level).
+ */
+async function ensureMemoryIgnored(gitBinary: string, repoRoot: string): Promise<void> {
+  try {
+    const ignorePath = join(repoRoot, '.gitignore')
+    let content = ''
+    try {
+      content = readFileSync(ignorePath, 'utf8')
+    } catch {
+      // no .gitignore yet
+    }
+    const lines = content.split(/\r?\n/)
+    const already = lines.some(line => line.trim() === '.dsh-memory/' || line.trim() === '.dsh-memory')
+    if (!already) {
+      const addition = `${content === '' ? '' : '\n'}.dsh-memory/\n`
+      writeFileSync(ignorePath, `${content}${addition}`, 'utf8')
+    }
+  } catch {
+    // best-effort: the push guard still backstops tracked memory files
+  }
 }
 
 /** Dispatch a parsed command line to its handler. */

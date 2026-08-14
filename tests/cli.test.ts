@@ -6,7 +6,7 @@
 
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -485,6 +485,35 @@ test('rin git passes args through to the available git', async () => {
     const log = runCli(['git', 'log', '--oneline'], env)
     assert.equal(log.code, 0)
     assert.match(log.stdout, /first/)
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('rin git isolates memory from the code repository (privacy guard)', async () => {
+  const env = await makeEnv()
+  try {
+    assert.equal(runCli(['git', 'init'], env).code, 0)
+    // simulate a memory store whose .git is lost (the risky scenario where
+    // add -A would otherwise sweep the memory files into the code repo)
+    await mkdir(join(env.cwd, '.dsh-memory'), { recursive: true })
+    await writeFile(join(env.cwd, '.dsh-memory', 'secret.md'), 'private\n', 'utf8')
+    await writeFile(join(env.cwd, 'code.txt'), 'public\n', 'utf8')
+
+    assert.equal(runCli(['git', 'add', '-A'], env).code, 0)
+    // guard auto-wrote .gitignore
+    const ignore = await readFile(join(env.cwd, '.gitignore'), 'utf8')
+    assert.match(ignore, /\.dsh-memory\//)
+    const tracked = runCli(['git', 'ls-files'], env).stdout
+    assert.doesNotMatch(tracked, /\.dsh-memory\//)
+    assert.match(tracked, /code\.txt/)
+
+    // even if memory gets force-added, push refuses
+    const force = runCli(['git', 'add', '-f', '.dsh-memory/secret.md'], env)
+    assert.equal(force.code, 0, force.stderr)
+    const push = runCli(['git', 'push', 'origin', 'main'], env)
+    assert.equal(push.code, 1)
+    assert.match(push.stderr, /refusing to push: memory files/)
   } finally {
     await env.cleanup()
   }
