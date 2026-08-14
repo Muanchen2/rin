@@ -6,7 +6,7 @@
 
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -376,6 +376,90 @@ test('merge conflict reports both sides, then --ours reconciles', async () => {
     assert.deepEqual(resolved.conflicts, [])
     const read = asJson(runCli(['read', 'same', '--json'], env)) as { node: { content: string } }
     assert.equal(read.node.content, 'combined')
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('script add/list/show roundtrip', async () => {
+  const env = await makeEnv()
+  try {
+    await mkdir(join(env.cwd, 'tools'), { recursive: true })
+    await writeFile(join(env.cwd, 'tools', 'hello.mjs'), 'console.log("hello from script")\n', 'utf8')
+
+    const added = runCli(['script', 'add', 'tools/hello.mjs', '-t', 'Hello 脚本', '-d', '打印 hello', '-m', '登记 hello'], env)
+    assert.equal(added.code, 0, added.stderr)
+    assert.equal(added.stdout.trim(), 'registered scripts/tools/hello')
+
+    const list = runCli(['scripts'], env)
+    assert.equal(list.code, 0, list.stderr)
+    assert.equal(list.stdout, 'tools/hello\n')
+
+    const show = asJson(runCli(['script', 'show', 'tools/hello', '--json'], env)) as {
+      node: { title: string; content: string }
+      status: string
+    }
+    assert.equal(show.node.title, 'Hello 脚本')
+    assert.match(show.node.content, /路径: .*tools[\\/]hello\.mjs/)
+    assert.match(show.node.content, /描述: 打印 hello/)
+    assert.equal(show.status, 'ok')
+
+    // search finds the registration through the normal memory search
+    const hits = asJson(runCli(['search', '打印 hello', '--json'], env)) as Array<{ hits: Array<{ id: string }> }>
+    assert.ok(hits.some(entry => entry.hits.some(hit => hit.id === 'scripts/tools/hello')))
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('script run executes with the right interpreter and exit code', async () => {
+  const env = await makeEnv()
+  try {
+    await mkdir(join(env.cwd, 'tools'), { recursive: true })
+    await writeFile(join(env.cwd, 'tools', 'greet.mjs'), 'console.log("hi " + process.argv[2])\n', 'utf8')
+    runCli(['script', 'add', 'tools/greet.mjs'], env)
+
+    const run = runCli(['script', 'run', 'tools/greet', '--', '凛'], env)
+    assert.equal(run.code, 0, run.stderr)
+    assert.equal(run.stdout, 'hi 凛\n')
+
+    // a failing script propagates its exit code
+    await writeFile(join(env.cwd, 'tools', 'boom.mjs'), 'process.exit(7)\n', 'utf8')
+    runCli(['script', 'add', 'tools/boom.mjs'], env)
+    const boom = runCli(['script', 'run', 'tools/boom'], env)
+    assert.equal(boom.code, 7)
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('script rm unregisters without touching the file, refresh detects missing files', async () => {
+  const env = await makeEnv()
+  try {
+    await writeFile(join(env.cwd, 'temp.mjs'), 'console.log(1)\n', 'utf8')
+    runCli(['script', 'add', 'temp.mjs'], env)
+    assert.equal(runCli(['script', 'rm', 'temp'], env).stdout.trim(), 'unregistered scripts/temp')
+    assert.equal(runCli(['scripts'], env).stdout, '')
+    assert.ok(await (await import('node:fs/promises')).access(join(env.cwd, 'temp.mjs')).then(() => true).catch(() => false))
+
+    // refresh flags a registration whose file was deleted
+    await writeFile(join(env.cwd, 'gone.mjs'), 'console.log(1)\n', 'utf8')
+    runCli(['script', 'add', 'gone.mjs'], env)
+    await rm(join(env.cwd, 'gone.mjs'))
+    const refreshed = asJson(runCli(['script', 'refresh', '--json'], env)) as Array<{ id: string; status: string }>
+    assert.deepEqual(refreshed, [{ id: 'scripts/gone', status: 'missing' }])
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('script usage errors exit 2', async () => {
+  const env = await makeEnv()
+  try {
+    assert.equal(runCli(['script', 'add'], env).code, 2)
+    assert.equal(runCli(['script', 'add', 'nope.mjs'], env).code, 2)
+    assert.equal(runCli(['script', 'bogus'], env).code, 2)
+    assert.equal(runCli(['script', 'run', 'unregistered'], env).code, 2)
   } finally {
     await env.cleanup()
   }

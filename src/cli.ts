@@ -18,6 +18,8 @@ import { dirname, join } from 'node:path'
 import { GitBackend } from './git-backend.ts'
 import { MemoryService } from './memory-service.ts'
 import { createNodeSpawn } from './node-spawn.ts'
+import { cmdScript } from './script-cmd.ts'
+import type { CommandContext } from './cli-types.ts'
 import type { ChainStore, MemoryScope, MergeResult, SearchHit } from './types.ts'
 
 const CWD = process.cwd()
@@ -51,6 +53,12 @@ Commands:
   diff <id>                                                     diff a node's last change
   init                                                          ensure the store exists
   scope                                                         show the cwd ancestor store chain
+  script add <path> [-t <title>] [-d <desc>] [-m <message>]    register a script file
+  script list                                                   list registered scripts
+  script show <name>                                            show a registration + file status
+  script run <name> [-- args...]                                run a registered script
+  script rm <name>                                              unregister a script
+  script refresh                                                check registered files still exist
   help                                                          show this help
   version                                                       show the version
 
@@ -115,8 +123,8 @@ function parseArgs(argv: readonly string[]): ParsedArgs {
         index = next
         continue
       }
-      const longName = name === 't' ? 'title' : name === 'm' ? 'message' : name
-      if (longName === 'central' || longName === 'title' || longName === 'message' || longName === 'content' || longName === 'prefix') {
+      const longName = name === 't' ? 'title' : name === 'm' ? 'message' : name === 'd' ? 'description' : name
+      if (longName === 'central' || longName === 'title' || longName === 'message' || longName === 'content' || longName === 'prefix' || longName === 'description') {
         const { value, next } = takeValue(name, inline, index)
         options[longName] = value
         if (longName === 'central') central = value
@@ -176,19 +184,31 @@ async function readStdin(): Promise<string> {
   return text
 }
 
-interface CommandContext {
-  readonly service: MemoryService
-  readonly git: GitBackend
-  readonly json: boolean
-  readonly scope: MemoryScope
-  readonly explicitScope: boolean
-  readonly options: Record<string, string>
-  readonly flags: Set<string>
-}
-
 /** Resolve the workspace argument for service calls. */
 function workspaceOf(scope: MemoryScope): string | undefined {
   return scope === 'workspace' ? CWD : undefined
+}
+
+/** Build the command context shared by all handlers. */
+function makeContext(
+  service: MemoryService,
+  git: GitBackend,
+  parsed: { json: boolean; scope?: MemoryScope; options: Record<string, string>; flags: Set<string> },
+): CommandContext {
+  const scope = parsed.scope ?? 'workspace'
+  return {
+    service,
+    git,
+    json: parsed.json,
+    scope,
+    explicitScope: parsed.scope !== undefined,
+    options: parsed.options,
+    flags: parsed.flags,
+    workspace: CWD,
+    out: (human, data) => out(parsed.json, human, data),
+    workspaceOf: () => workspaceOf(scope),
+    fail: (message, code = EXIT_FAILURE) => fail(parsed.json, code, message),
+  }
 }
 
 async function cmdRemember(ctx: CommandContext, args: readonly string[]): Promise<void> {
@@ -414,6 +434,8 @@ async function dispatch(ctx: CommandContext, command: string, args: readonly str
     case 'diff': return cmdDiff(ctx, args)
     case 'init': return cmdInit(ctx)
     case 'scope': return cmdScope(ctx)
+    case 'script': return cmdScript(ctx, args)
+    case 'scripts': return cmdScript(ctx, [])
     case 'help': process.stdout.write(`${USAGE}\n`); return
     case 'version': process.stdout.write(`${VERSION}\n`); return
     default: fail(ctx.json, EXIT_USAGE, `unknown command "${command}" — run "rin help"`)
@@ -442,15 +464,7 @@ async function main(): Promise<void> {
   const service = new MemoryService(git, {
     centralRoot: parsed.central,
   })
-  const ctx: CommandContext = {
-    service,
-    git,
-    json: parsed.json,
-    scope: parsed.scope ?? 'workspace',
-    explicitScope: parsed.scope !== undefined,
-    options: parsed.options,
-    flags: parsed.flags,
-  }
+  const ctx = makeContext(service, git, parsed)
   try {
     await dispatch(ctx, parsed.command, parsed.positional)
   } catch (error) {
