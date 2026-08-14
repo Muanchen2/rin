@@ -65,25 +65,37 @@ await inject(
   { sentinelFuse: 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2' },
 )
 
-// [5] assemble a self-contained distribution folder: rin.exe + portable git.
-// The exe looks for <exe-dir>/git/cmd/git.exe first (see resolveGitBinary),
-// so a machine without git installed still works. The full Git for Windows
-// tree is copied for now; swapping in the official MinGit (~50 MB) instead
-// shrinks the folder considerably.
-const distDir = join(root, 'rin-dist')
-mkdirSync(distDir, { recursive: true })
-copyFileSync(outExe, join(distDir, 'rin.exe'))
+// [5] embed the portable git zip into the exe itself: the running exe reads
+// the zip back from its own tail (see src/embedded-git.ts) and extracts it to
+// the OS temp dir on first use — so the distribution is a SINGLE file.
 const gitSource = process.env.RIN_GIT_ROOT ?? 'D:\\Software\\Utilities\\git\\Git'
-const gitTarget = join(distDir, 'git')
-if (existsSync(join(gitTarget, 'cmd', 'git.exe'))) {
-  console.log('[5/5] git already bundled — skipping copy')
-} else if (existsSync(join(gitSource, 'cmd', 'git.exe'))) {
-  console.log(`[5/5] copying portable git (${gitSource}) — this can take a minute…`)
-  await import('node:fs/promises').then(fs => fs.cp(gitSource, gitTarget, { recursive: true }))
+const gitZip = join(dist, 'git.zip')
+if (!existsSync(gitZip)) {
+  if (!existsSync(join(gitSource, 'cmd', 'git.exe'))) {
+    console.warn('[5/5] WARNING: no git source found (set RIN_GIT_ROOT); exe will rely on git on PATH')
+  } else {
+    console.log(`[5/5] zipping portable git (${gitSource})…`)
+    execFileSync('tar', ['-a', '-cf', gitZip, '-C', gitSource, '.'], { stdio: 'inherit' })
+  }
+}
+const finalExe = join(root, 'rin.exe')
+if (existsSync(gitZip)) {
+  console.log('[5/5] appending embedded git to rin.exe…')
+  const exeBytes = readFileSync(outExe)
+  const zipBytes = readFileSync(gitZip)
+  const sizeBuf = Buffer.alloc(8)
+  sizeBuf.writeBigUInt64LE(BigInt(zipBytes.length), 0)
+  writeFileSync(finalExe, Buffer.concat([exeBytes, sizeBuf, zipBytes]))
+  console.log(`      exe ${(exeBytes.length / 1024 / 1024).toFixed(0)} MB + embedded git ${(zipBytes.length / 1024 / 1024).toFixed(0)} MB`)
 } else {
-  console.warn('[5/5] WARNING: no git source found (set RIN_GIT_ROOT); rin.exe will rely on git on PATH')
+  copyFileSync(outExe, finalExe)
 }
 
-console.log(`\nbuilt: ${outExe}`)
-console.log(`distribution: ${join(distDir, 'rin.exe')} + git/ — copy the whole folder to any machine`) 
-console.log('(no Node, no git install needed)')
+// [6] assemble the distribution folder: a SINGLE rin.exe (self-contained).
+const distDir = join(root, 'rin-dist')
+mkdirSync(distDir, { recursive: true })
+copyFileSync(finalExe, join(distDir, 'rin.exe'))
+
+console.log(`\nbuilt: ${finalExe}`)
+console.log(`distribution: ${join(distDir, 'rin.exe')} — one file, no Node, no git install, no side folder`)
+console.log('(embedded git extracts to the OS temp dir on first run)')

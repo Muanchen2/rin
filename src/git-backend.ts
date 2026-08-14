@@ -20,23 +20,30 @@ import { existsSync } from 'node:fs'
 import { mkdir, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 
+import { extractEmbeddedGit } from './embedded-git.ts'
+
 /**
  * Resolve the git executable to use, in priority order:
  *   1. `$RIN_GIT` — explicit override (absolute path to git.exe).
- *   2. `<exe-dir>/git/cmd/git.exe` — a portable git bundled next to a SEA
- *      `rin.exe`, so the exe works on machines without git installed.
- *   3. `undefined` — fall back to `git` on PATH.
+ *   2. `<exe-dir>/git/cmd/git.exe` — a portable git folder next to the exe
+ *      (the pre-self-extract distribution layout).
+ *   3. The embedded portable git carried inside the exe itself (extracted to
+ *      the OS temp dir on first use) — the single-file layout.
+ *   4. `undefined` — fall back to `git` on PATH.
  *
- * The bundled-git probe only fires when the running executable is actually
- * named `rin.exe`; during development (node src/cli.ts) it is skipped so a
+ * The bundled-git probes only fire when the running executable is actually
+ * named `rin.exe`; during development (node src/cli.ts) they are skipped so a
  * random node.exe's directory is never consulted.
  */
-export function resolveGitBinary(): string | undefined {
+export async function resolveGitBinary(): Promise<string | undefined> {
   const explicit = process.env.RIN_GIT
   if (explicit !== undefined && explicit !== '') return explicit
   if (basename(process.execPath).toLowerCase() === 'rin.exe') {
-    const bundled = join(dirname(process.execPath), 'git', 'cmd', 'git.exe')
-    if (existsSync(bundled)) return bundled
+    const exeDir = dirname(process.execPath)
+    const beside = join(exeDir, 'git', 'cmd', 'git.exe')
+    if (existsSync(beside)) return beside
+    const embedded = await extractEmbeddedGit(process.execPath)
+    if (embedded !== undefined) return embedded
   }
   return undefined
 }

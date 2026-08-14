@@ -468,7 +468,8 @@ export async function runCli(): Promise<void> {
     process.stdout.write(`${USAGE}\n`)
     return
   }
-  const git = new GitBackend(createNodeSpawn(), resolveGitBinary())
+  const gitBinary = await resolveGitBinary()
+  const git = new GitBackend(createNodeSpawn(), gitBinary)
   const service = new MemoryService(git, {
     centralRoot: parsed.central,
   })
