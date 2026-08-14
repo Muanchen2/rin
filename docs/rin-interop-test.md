@@ -114,6 +114,18 @@ rin scope --central D:\Temp\测试用\2026-8-14\central   # 场景 B 清理前�
 
 ## 常见坑
 
+- **Node 版本**：rin 要求 Node ≥ 24（bin 直接跑 TS）。Node 22 会报
+  `ERR_UNKNOWN_FILE_EXTENSION`；临时绕过可用
+  `NODE_OPTIONS=--experimental-strip-types --disable-warning=ExperimentalWarning`，
+  但建议直接升级 Node 24+。
+- **Windows 保留设备名**：节点 id 的任意段不能是 `con`/`prn`/`aux`/`nul`/`com1..9`/
+  `lpt1..9`（带扩展名也算），rin 会拒绝（`memory: invalid id`）。`console`、`common`
+  这类正常词不受影响。
+- **PowerShell BOM**：PS 管道 / `Out-File -Encoding UTF8` 会给传给 native 程序的
+  stdin/文件加 UTF-8 BOM，导致 `rin --json | node JSON.parse` 失败。rin 自身输出无 BOM。
+  测试时避免 `2>&1`（触发 CLIXML 包装），解析 JSON 用 BOM-tolerant 方式。
+- **并发写同一 store**：rin 有跨进程写锁（temp 目录锁文件，串行化"文件变更+commit"），
+  多 agent 并发写同一 store 是安全的；但建议各 agent 仍用独立 id 前缀，便于溯源。
 - **PowerShell 中文编码**：不要在 PowerShell 里用 `Set-Content` 写中文文件（会损坏 UTF-8）。
   传中文一律用 `rin --content "..."` 参数或 `write` 类工具。
 - **agent 自动补全/引用**：命令带中文时，确保 agent 的 shell 是 UTF-8；若乱码，

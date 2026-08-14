@@ -133,7 +133,8 @@ export class GitBackend {
     if (staged.code !== 0) throw new Error(`memory git add failed: ${staged.stderr}`)
     const changed = await this.git(dir, ['status', '--porcelain'])
     if (changed.stdout.trim() === '') return undefined
-    await this.git(dir, ['-c', 'user.name=rin', '-c', 'user.email=rin@localhost', 'commit', '-q', '-m', commitMessage])
+    const committed = await this.git(dir, ['-c', 'user.name=rin', '-c', 'user.email=rin@localhost', 'commit', '-q', '-m', commitMessage])
+    if (committed.code !== 0) throw new Error(`memory git commit failed: ${committed.stderr}`)
     const rev = await this.git(dir, ['rev-parse', 'HEAD'])
     return rev.stdout.trim() || undefined
   }

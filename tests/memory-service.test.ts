@@ -186,6 +186,24 @@ test('rejects ids with traversal, absolute, trailing, empty, or backslash segmen
   }
 })
 
+test('rejects Windows reserved device names in id segments', async () => {
+  const bed = await makeService()
+  try {
+    for (const bad of ['con', 'CON', 'con/x', 'prn', 'aux/y', 'nul', 'com1/z', 'lpt9/w', 'con.txt']) {
+      await assert.rejects(
+        bed.service.remember('workspace', bed.workspace, { id: bad, title: 'T', content: 'c' }),
+        /invalid id/,
+        `id "${bad}" should be rejected on Windows`,
+      )
+    }
+    // ordinary ids with those letters must still pass
+    await rememberNode(bed, 'workspace', 'config/console', 'Config', 'fine')
+    await rememberNode(bed, 'workspace', 'common', 'Common', 'fine')
+  } finally {
+    await bed.cleanup()
+  }
+})
+
 test('walks the ancestor chain: nearest first, skipping and never creating absent levels', async () => {
   const bed = await makeService()
   try {

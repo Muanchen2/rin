@@ -140,9 +140,14 @@ function out(json: boolean, human: () => string, data: unknown): void {
 }
 
 /** Write the failure output to stderr and set the exit code. */
-function fail(json: boolean, code: number, message: string): never {
+function reportError(json: boolean, code: number, message: string): void {
   process.stderr.write(`${json ? JSON.stringify({ error: message }) : `rin: ${message}`}\n`)
   process.exitCode = code
+}
+
+/** Report an error and stop the command handler via a control-flow signal. */
+function fail(json: boolean, code: number, message: string): never {
+  reportError(json, code, message)
   throw new ExitSignal()
 }
 
@@ -451,7 +456,7 @@ async function main(): Promise<void> {
   } catch (error) {
     if (error instanceof ExitSignal) return
     const message = error instanceof Error ? error.message : String(error)
-    fail(parsed.json, EXIT_FAILURE, message)
+    reportError(parsed.json, EXIT_FAILURE, message)
   }
 }
 

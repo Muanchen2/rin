@@ -16,8 +16,9 @@
  * @module rin/memory-service
  */
 
-import { mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { createHash } from 'node:crypto'
+import { mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
 import { GitBackend } from './git-backend.ts'
@@ -68,6 +69,68 @@ function serializeWrite<T>(task: () => Promise<T>): Promise<T> {
 }
 
 /**
+ * Cross-process write lock, one lock file per store.
+ *
+ * The in-process {@link serializeWrite} chain only serializes writers inside
+ * one process; the standalone `rin` CLI runs one process per invocation, so
+ * concurrent agents writing the same store would interleave their file writes
+ * and `git add -A` staging exactly like the in-process race. The lock file
+ * lives in the OS temp dir (named after a hash of the store path), never
+ * inside the store, so it cannot leak into the store's own git tree. A lock
+ * older than {@link WRITE_LOCK_STALE_MS} (e.g. after a crashed writer) is
+ * reclaimed.
+ */
+const WRITE_LOCK_STALE_MS = 30_000
+const WRITE_LOCK_RETRIES = 30
+const WRITE_LOCK_RETRY_DELAY_MS = 100
+
+/** Run `task` while holding the store's cross-process write lock. */
+async function withWriteLock<T>(storeDir: string, task: () => Promise<T>): Promise<T> {
+  const lockPath = writeLockPath(storeDir)
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const handle = await open(lockPath, 'wx')
+      await handle.writeFile(`${process.pid} ${Date.now()}\n`)
+      await handle.close()
+      break
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      if (attempt >= WRITE_LOCK_RETRIES) {
+        throw new Error('memory: store is busy, another writer holds the lock')
+      }
+      if (await isStaleWriteLock(lockPath)) {
+        await rm(lockPath, { force: true }).catch(() => {})
+        continue
+      }
+      await new Promise(resolve => setTimeout(resolve, WRITE_LOCK_RETRY_DELAY_MS))
+    }
+  }
+  try {
+    return await task()
+  } finally {
+    await rm(lockPath, { force: true }).catch(() => {})
+  }
+}
+
+/** The temp-dir lock file path for a store (path-hash named, case-folded). */
+function writeLockPath(storeDir: string): string {
+  const digest = createHash('sha1').update(storeDir.toLowerCase()).digest('hex').slice(0, 16)
+  return join(tmpdir(), `rin-${digest}.lock`)
+}
+
+/** Whether a lock file looks abandoned (missing/broken stamp, or too old). */
+async function isStaleWriteLock(lockPath: string): Promise<boolean> {
+  try {
+    const content = await readFile(lockPath, 'utf8')
+    const timestamp = Number(content.trim().split(/\s+/).at(-1))
+    if (!Number.isFinite(timestamp)) return true
+    return Date.now() - timestamp > WRITE_LOCK_STALE_MS
+  } catch {
+    return false
+  }
+}
+
+/**
  * Memory store service over git-backends.
  *
  * @param git - the git backend to operate stores with (spawn injected).
@@ -99,13 +162,15 @@ export class MemoryService {
   ): Promise<MemoryWriteResult> {
     return serializeWrite(async () => {
       const dir = await this.resolveStore(scope, workspace)
-      const relPath = nodePath(input.id)
-      await writeUtf8(join(dir, relPath), `# ${input.title}\n\n${input.content}\n`)
-      await this.git.commit(dir, input.message ?? `memory: ${input.title}`)
-      return {
-        node: { id: input.id, title: input.title, content: input.content, scope, branch: 'default' },
-        timeline: await this.timeline(scope, workspace, input.id),
-      }
+      return withWriteLock(dir, async () => {
+        const relPath = nodePath(input.id)
+        await writeUtf8(join(dir, relPath), `# ${input.title}\n\n${input.content}\n`)
+        await this.git.commit(dir, input.message ?? `memory: ${input.title}`)
+        return {
+          node: { id: input.id, title: input.title, content: input.content, scope, branch: 'default' },
+          timeline: await this.timeline(scope, workspace, input.id),
+        }
+      })
     })
   }
 
@@ -431,8 +496,10 @@ export class MemoryService {
     if (error !== undefined) throw new Error(error)
     return serializeWrite(async () => {
       const dir = await this.resolveStore(scope, workspace)
-      await this.git.createBranch(dir, name)
-      return { branch: name }
+      return withWriteLock(dir, async () => {
+        await this.git.createBranch(dir, name)
+        return { branch: name }
+      })
     })
   }
 
@@ -440,8 +507,10 @@ export class MemoryService {
   async checkout(scope: MemoryScope, workspace: string | undefined, name: string): Promise<{ branch: string }> {
     return serializeWrite(async () => {
       const dir = await this.resolveStore(scope, workspace)
-      await this.git.checkoutBranch(dir, name)
-      return { branch: name }
+      return withWriteLock(dir, async () => {
+        await this.git.checkoutBranch(dir, name)
+        return { branch: name }
+      })
     })
   }
 
@@ -477,25 +546,27 @@ export class MemoryService {
   ): Promise<MergeResult> {
     return serializeWrite(async () => {
       const dir = await this.resolveStore(scope, workspace)
-      const headBefore = await this.git.revParseHead(dir)
-      const clean = await this.git.startMerge(dir, from, strategy)
-      if (clean) {
-        await this.git.commit(dir, `memory: merge branch ${from}`)
-        const changed = headBefore === undefined ? [] : await this.git.diffFiles(dir, headBefore, 'HEAD')
-        const merged = changed
-          .filter(path => path.endsWith('.md'))
-          .map(path => path.slice(0, -3))
-        return { merged, conflicts: [] }
-      }
-      const conflicts: MergeConflict[] = []
-      for (const relPath of await this.git.conflictedFiles(dir)) {
-        const id = relPath.endsWith('.md') ? relPath.slice(0, -3) : relPath
-        const toContent = await this.git.showFile(dir, 'HEAD', relPath)
-        const fromContent = await this.git.showFile(dir, from, relPath)
-        conflicts.push({ id, toContent: toContent ?? '', fromContent: fromContent ?? '' })
-      }
-      await this.git.abortMerge(dir)
-      return { merged: [], conflicts }
+      return withWriteLock(dir, async () => {
+        const headBefore = await this.git.revParseHead(dir)
+        const clean = await this.git.startMerge(dir, from, strategy)
+        if (clean) {
+          await this.git.commit(dir, `memory: merge branch ${from}`)
+          const changed = headBefore === undefined ? [] : await this.git.diffFiles(dir, headBefore, 'HEAD')
+          const merged = changed
+            .filter(path => path.endsWith('.md'))
+            .map(path => path.slice(0, -3))
+          return { merged, conflicts: [] }
+        }
+        const conflicts: MergeConflict[] = []
+        for (const relPath of await this.git.conflictedFiles(dir)) {
+          const id = relPath.endsWith('.md') ? relPath.slice(0, -3) : relPath
+          const toContent = await this.git.showFile(dir, 'HEAD', relPath)
+          const fromContent = await this.git.showFile(dir, from, relPath)
+          conflicts.push({ id, toContent: toContent ?? '', fromContent: fromContent ?? '' })
+        }
+        await this.git.abortMerge(dir)
+        return { merged: [], conflicts }
+      })
     })
   }
 
@@ -510,12 +581,14 @@ export class MemoryService {
   async remove(scope: MemoryScope, workspace: string | undefined, id: string): Promise<void> {
     return serializeWrite(async () => {
       const dir = await this.resolveStore(scope, workspace)
-      const relPath = nodePath(id)
-      if (await this.git.readFile(dir, relPath) === undefined) {
-        throw new Error(`memory: no memory "${id}" to remove`)
-      }
-      await rm(join(dir, relPath))
-      await this.git.commit(dir, `memory: remove ${id}`)
+      return withWriteLock(dir, async () => {
+        const relPath = nodePath(id)
+        if (await this.git.readFile(dir, relPath) === undefined) {
+          throw new Error(`memory: no memory "${id}" to remove`)
+        }
+        await rm(join(dir, relPath))
+        await this.git.commit(dir, `memory: remove ${id}`)
+      })
     })
   }
 
@@ -532,15 +605,17 @@ export class MemoryService {
   async archive(scope: MemoryScope, workspace: string | undefined, id: string): Promise<{ id: string }> {
     return serializeWrite(async () => {
       const dir = await this.resolveStore(scope, workspace)
-      const relPath = nodePath(id)
-      if (await this.git.readFile(dir, relPath) === undefined) {
-        throw new Error(`memory: no memory "${id}" to archive`)
-      }
-      const archivedId = `archive/${id}`
-      await mkdir(dirname(join(dir, nodePath(archivedId))), { recursive: true })
-      await rename(join(dir, relPath), join(dir, nodePath(archivedId)))
-      await this.git.commit(dir, `memory: archive ${id}`)
-      return { id: archivedId }
+      return withWriteLock(dir, async () => {
+        const relPath = nodePath(id)
+        if (await this.git.readFile(dir, relPath) === undefined) {
+          throw new Error(`memory: no memory "${id}" to archive`)
+        }
+        const archivedId = `archive/${id}`
+        await mkdir(dirname(join(dir, nodePath(archivedId))), { recursive: true })
+        await rename(join(dir, relPath), join(dir, nodePath(archivedId)))
+        await this.git.commit(dir, `memory: archive ${id}`)
+        return { id: archivedId }
+      })
     })
   }
 
@@ -556,16 +631,18 @@ export class MemoryService {
   async unarchive(scope: MemoryScope, workspace: string | undefined, id: string): Promise<{ id: string }> {
     return serializeWrite(async () => {
       const dir = await this.resolveStore(scope, workspace)
-      const archived = id.startsWith('archive/') ? id : `archive/${id}`
-      const relPath = nodePath(archived)
-      if (await this.git.readFile(dir, relPath) === undefined) {
-        throw new Error(`memory: no archived memory "${id}" to restore`)
-      }
-      const original = archived.slice('archive/'.length)
-      await mkdir(dirname(join(dir, nodePath(original))), { recursive: true })
-      await rename(join(dir, relPath), join(dir, nodePath(original)))
-      await this.git.commit(dir, `memory: unarchive ${original}`)
-      return { id: original }
+      return withWriteLock(dir, async () => {
+        const archived = id.startsWith('archive/') ? id : `archive/${id}`
+        const relPath = nodePath(archived)
+        if (await this.git.readFile(dir, relPath) === undefined) {
+          throw new Error(`memory: no archived memory "${id}" to restore`)
+        }
+        const original = archived.slice('archive/'.length)
+        await mkdir(dirname(join(dir, nodePath(original))), { recursive: true })
+        await rename(join(dir, relPath), join(dir, nodePath(original)))
+        await this.git.commit(dir, `memory: unarchive ${original}`)
+        return { id: original }
+      })
     })
   }
 }
@@ -573,8 +650,9 @@ export class MemoryService {
 /**
  * Map a memory id to its store-relative path. A `/`-separated id becomes a
  * nested path (`bugfix/alpha` → `bugfix/alpha.md`); every segment must be
- * non-empty and free of path traversal, separators, and filesystem-hostile
- * characters.
+ * non-empty and free of path traversal, separators, filesystem-hostile
+ * characters, and Windows reserved device names (`con`, `prn`, `aux`, `nul`,
+ * `com1..9`, `lpt1..9`, with or without an extension).
  */
 function nodePath(id: string): string {
   if (id.length === 0 || id !== id.trim() || /[\\<>:"|?*\u0000-\u001f]/.test(id)) {
@@ -583,7 +661,17 @@ function nodePath(id: string): string {
   if (id.split('/').some(segment => segment === '' || segment === '.' || segment === '..')) {
     throw new Error(`memory: invalid id "${id}"`)
   }
+  // Windows reserved device names survive the checks above but break on real
+  // Windows filesystems (mkdir succeeds yet the directory is unreadable).
+  if (id.split('/').some(isWindowsReservedSegment)) {
+    throw new Error(`memory: invalid id "${id}"`)
+  }
   return `${id}.md`
+}
+
+/** Whether a path segment is a Windows reserved device name (case-insensitive). */
+function isWindowsReservedSegment(segment: string): boolean {
+  return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(segment)
 }
 
 /** Write a UTF-8 file at `path`, creating parent directories. */

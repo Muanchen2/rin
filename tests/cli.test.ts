@@ -5,7 +5,7 @@
  */
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -34,6 +34,22 @@ function runCli(args: readonly string[], env: CliEnv, input?: string): CliResult
     windowsHide: true,
   })
   return { code: result.status, stdout: result.stdout, stderr: result.stderr }
+}
+
+/** Run the CLI in a child process and await its completion. */
+function runCliAsync(args: readonly string[], env: CliEnv): Promise<CliResult> {
+  return new Promise(resolve => {
+    const child = spawn(process.execPath, [CLI, ...args], {
+      cwd: env.cwd,
+      env: { ...process.env },
+      windowsHide: true,
+    })
+    let stdout = ''
+    let stderr = ''
+    child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString() })
+    child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString() })
+    child.on('close', code => resolve({ code, stdout, stderr }))
+  })
 }
 
 /** Parse stdout as JSON (for --json runs). */
@@ -215,6 +231,53 @@ test('branch lifecycle: create, list, current, checkout, merge', async () => {
     const bad = runCli(['branch', 'UPPER'], env)
     assert.equal(bad.code, 1)
     assert.match(bad.stderr, /branch name/)
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('usage errors exit cleanly without leaking a crash stack', async () => {
+  const env = await makeEnv()
+  try {
+    // regression: branch name validation used to throw ExitSignal past main()
+    const bad = runCli(['branch', 'UPPER'], env)
+    assert.equal(bad.code, 1)
+    assert.match(bad.stderr, /branch name/)
+    assert.doesNotMatch(bad.stderr, /ExitSignal|triggerUncaughtException/)
+    const missing = runCli(['remember'], env)
+    assert.equal(missing.code, 2)
+    assert.doesNotMatch(missing.stderr, /ExitSignal|triggerUncaughtException/)
+    const badJson = runCli(['read', 'ghost', '--json'], env)
+    assert.equal(badJson.code, 1)
+    assert.doesNotMatch(badJson.stderr, /ExitSignal|triggerUncaughtException/)
+    assert.deepEqual(JSON.parse(badJson.stderr), { error: 'no memory "ghost"' })
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('concurrent cross-process writes are serialized and never interleave', async () => {
+  const env = await makeEnv()
+  try {
+    const [a, b] = await Promise.all([
+      runCliAsync(['remember', 'conc/a', '-t', 'A', '--content', 'A content', '-m', 'write A'], env),
+      runCliAsync(['remember', 'conc/b', '-t', 'B', '--content', 'B content', '-m', 'write B'], env),
+    ])
+    assert.equal(a.code, 0, a.stderr)
+    assert.equal(b.code, 0, b.stderr)
+    // both nodes present, each with its own single commit
+    const ids = asJson(runCli(['list', '--json'], env)) as string[]
+    assert.deepEqual(ids.sort(), ['conc/a', 'conc/b'])
+    const timelineA = asJson(runCli(['timeline', 'conc/a', '--json'], env)) as Array<{ action: string; message: string }>
+    assert.equal(timelineA.length, 1)
+    assert.equal(timelineA[0]!.action, 'created')
+    assert.equal(timelineA[0]!.message, 'write A')
+    const timelineB = asJson(runCli(['timeline', 'conc/b', '--json'], env)) as Array<{ action: string; message: string }>
+    assert.equal(timelineB.length, 1)
+    assert.equal(timelineB[0]!.message, 'write B')
+    // the lock is released afterwards: the next write proceeds normally
+    const third = runCli(['remember', 'conc/c', '--content', 'C', '-m', 'write C'], env)
+    assert.equal(third.code, 0, third.stderr)
   } finally {
     await env.cleanup()
   }
