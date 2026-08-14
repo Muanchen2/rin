@@ -469,3 +469,23 @@ test('script usage errors exit 2', async () => {
     await env.cleanup()
   }
 })
+
+test('rin git passes args through to the available git', async () => {
+  const env = await makeEnv()
+  try {
+    const version = runCli(['git', '--version'], env)
+    assert.equal(version.code, 0, version.stderr)
+    assert.match(version.stdout, /^git version /)
+
+    assert.equal(runCli(['git', 'init'], env).code, 0)
+    await writeFile(join(env.cwd, 'code.txt'), 'hello\n', 'utf8')
+    assert.equal(runCli(['git', 'add', 'code.txt'], env).code, 0)
+    const commit = runCli(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-m', 'first'], env)
+    assert.equal(commit.code, 0, commit.stderr)
+    const log = runCli(['git', 'log', '--oneline'], env)
+    assert.equal(log.code, 0)
+    assert.match(log.stdout, /first/)
+  } finally {
+    await env.cleanup()
+  }
+})

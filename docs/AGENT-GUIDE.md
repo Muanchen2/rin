@@ -78,6 +78,17 @@ rin script rm <名>           # 撤销登记
 rin script refresh           # 检查登记的脚本文件是否还在
 ```
 
+## 项目代码的版本控制（rin git）
+
+rin.exe 内嵌了完整 git——**项目代码也可以用它管理**，参数原样透传：
+
+```sh
+rin git init / add / commit -m "…" / status / log / branch / checkout …
+rin git --version            # 查看内置 git 版本
+```
+
+任何机器（免安装 Node 和 git）都能用 rin.exe 同时管理记忆和代码。
+
 ## 输出契约
 
 - 成功：数据输出到 stdout，退出码 0

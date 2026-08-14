@@ -11,6 +11,7 @@
  * @module rin/cli
  */
 
+import { spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
@@ -60,6 +61,7 @@ Commands:
   script rm <name>                                              unregister a script
   script refresh                                                check registered files still exist
   guide                                                         full agent guide (rules, id naming, scope)
+  git <args...>                                                 run the embedded git (project code version control)
   help                                                          show this help
   version                                                       show the version
 
@@ -136,6 +138,12 @@ function parseArgs(argv: readonly string[]): ParsedArgs {
     }
     if (command === undefined) command = arg
     else positional.push(arg)
+    // `rin git <args...>` passes EVERYTHING through to git verbatim — git's
+    // own flags (-m, --amend, -C …) must not be interpreted by our parser.
+    if (command === 'git') {
+      positional.push(...argv.slice(index + 1))
+      break
+    }
   }
   return { json: flags.has('json'), help: flags.has('help'), version: flags.has('version'), scope, central, options, flags, command, positional }
 }
@@ -434,6 +442,26 @@ async function cmdScope(ctx: CommandContext): Promise<void> {
   process.stdout.write(`${lines.join('\n')}\n`)
 }
 
+/**
+ * `rin git <args...>` — run the embedded portable git with args passed
+ * through verbatim. Lets any machine use rin.exe as a git for project code
+ * without installing git (or Node). Git's own output contract (stdout/stderr/
+ * exit code) is preserved.
+ */
+async function cmdGit(ctx: CommandContext, args: readonly string[]): Promise<void> {
+  // undefined from resolveGitBinary means "rely on git on PATH".
+  const gitBinary = (await resolveGitBinary()) ?? 'git'
+  const code = await new Promise<number | null>(resolvePromise => {
+    const child = spawn(gitBinary, [...args], { stdio: 'inherit', windowsHide: true })
+    child.on('error', error => {
+      process.stderr.write(`rin: failed to start git (${gitBinary}): ${error.message}\n`)
+      resolvePromise(1)
+    })
+    child.on('close', resolvePromise)
+  })
+  process.exitCode = code ?? 1
+}
+
 /** Dispatch a parsed command line to its handler. */
 async function dispatch(ctx: CommandContext, command: string, args: readonly string[]): Promise<void> {
   switch (command) {
@@ -453,6 +481,7 @@ async function dispatch(ctx: CommandContext, command: string, args: readonly str
     case 'diff': return cmdDiff(ctx, args)
     case 'init': return cmdInit(ctx)
     case 'scope': return cmdScope(ctx)
+    case 'git': return cmdGit(ctx, args)
     case 'script': return cmdScript(ctx, args)
     case 'scripts': return cmdScript(ctx, [])
     case 'guide': process.stdout.write(`${readGuide()}\n`); return
