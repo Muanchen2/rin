@@ -87,7 +87,11 @@ if (!existsSync(gitZip)) {
     console.warn('[5/5] WARNING: no git source found (set RIN_GIT_ROOT); exe will rely on git on PATH')
   }
 }
-const finalExe = join(root, 'rin.exe')
+// [6] the distribution folder holds the ONE authoritative rin.exe — the
+// project root never gets a copy, so PATH stays unambiguous.
+const distDir = join(root, 'rin-dist')
+mkdirSync(distDir, { recursive: true })
+const finalExe = join(distDir, 'rin.exe')
 if (existsSync(gitZip)) {
   console.log('[5/5] appending embedded git to rin.exe…')
   const exeBytes = readFileSync(outExe)
@@ -100,11 +104,6 @@ if (existsSync(gitZip)) {
   copyFileSync(outExe, finalExe)
 }
 
-// [6] assemble the distribution folder: a SINGLE rin.exe (self-contained).
-const distDir = join(root, 'rin-dist')
-mkdirSync(distDir, { recursive: true })
-copyFileSync(finalExe, join(distDir, 'rin.exe'))
-
 console.log(`\nbuilt: ${finalExe}`)
-console.log(`distribution: ${join(distDir, 'rin.exe')} — one file, no Node, no git install, no side folder`)
+console.log('one file, no Node, no git install, no side folder')
 console.log('(embedded git extracts to the OS temp dir on first run)')
