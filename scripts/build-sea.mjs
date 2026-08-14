@@ -15,7 +15,7 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -68,14 +68,23 @@ await inject(
 // [5] embed the portable git zip into the exe itself: the running exe reads
 // the zip back from its own tail (see src/embedded-git.ts) and extracts it to
 // the OS temp dir on first use — so the distribution is a SINGLE file.
+// Prefer the official MinGit cached in .cache/ (~37 MB zip, no top-level
+// dir), falling back to compressing a full Git for Windows install.
 const gitSource = process.env.RIN_GIT_ROOT ?? 'D:\\Software\\Utilities\\git\\Git'
 const gitZip = join(dist, 'git.zip')
 if (!existsSync(gitZip)) {
-  if (!existsSync(join(gitSource, 'cmd', 'git.exe'))) {
-    console.warn('[5/5] WARNING: no git source found (set RIN_GIT_ROOT); exe will rely on git on PATH')
-  } else {
+  const cacheDir = join(root, '.cache')
+  const mingit = existsSync(cacheDir)
+    ? readdirSync(cacheDir).find(name => /^MinGit-.*-64-bit\.zip$/.test(name))
+    : undefined
+  if (mingit !== undefined) {
+    console.log(`[5/5] using cached official MinGit (${mingit})…`)
+    copyFileSync(join(cacheDir, mingit), gitZip)
+  } else if (existsSync(join(gitSource, 'cmd', 'git.exe'))) {
     console.log(`[5/5] zipping portable git (${gitSource})…`)
     execFileSync('tar', ['-a', '-cf', gitZip, '-C', gitSource, '.'], { stdio: 'inherit' })
+  } else {
+    console.warn('[5/5] WARNING: no git source found (set RIN_GIT_ROOT); exe will rely on git on PATH')
   }
 }
 const finalExe = join(root, 'rin.exe')
