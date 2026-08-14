@@ -1,8 +1,15 @@
 # Rin
 
-跨会话项目经验记忆的独立 CLI —— 像 git 一样使用的可执行程序 `rin`。
+**给 agent 的跨会话记忆系统。** 一个 126MB 的单文件 `rin.exe`，让任何 AI（Claude Code /
+Cursor / 其他）在项目里读写持久记忆——新会话不用重新解释背景，多个 agent 共享同一个
+记忆池。
 
-任何 agent（Claude Code / Cursor / 其他）配置 rin 路径后即可通过 shell 调用读写记忆。
+- **跨会话记忆**：`rin remember` 一条命令沉淀项目经验，下一个会话直接 `rin list` / `rin read` / `rin search` 接上
+- **多 agent 共享**：同项目的所有 AI 用同一个记忆库，不重复劳动
+- **隐私隔离**：记忆库与代码仓库强制隔离，推代码到 GitHub 也不会带出记忆
+- **零依赖**：单文件自带运行环境（免 Node、免 git），拷走即用；新会话 AI 跑 `rin guide` 自学习
+- **内置代码管理**：附带完整 git（`rin git ...`），需要时也能管代码版本
+
 存储格式与路径约定和 harness 里的 memory 集成完全共享（`<cwd>/.dsh-memory` + `~/.dsh/memory`），
 harness 集成保留为"智能前端"，本仓库是存储核心的独立实现。
 

@@ -448,6 +448,7 @@ async function cmdInit(ctx: CommandContext): Promise<void> {
   }
   process.stdout.write(`initialized memory store: ${dir}\n`)
   if (codeRepo !== undefined) process.stdout.write(`initialized code repo: ${codeRepo}\n`)
+  process.stdout.write('next: record the first memory with `rin remember <id> -t <标题> --content <内容>`\n')
 }
 
 /** Run git in cwd with inherited stdio; returns the exit code. */
