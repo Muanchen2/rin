@@ -1,0 +1,19 @@
+{
+  "name": "rin",
+  "version": "0.1.0",
+  "description": "Rin memory standalone CLI: a git-like executable for cross-session project-experience memory, framework-free",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.8.0"
+  }
+}
