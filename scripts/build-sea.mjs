@@ -41,7 +41,10 @@ await build({
   // exists exactly to provide that shape.
   format: 'cjs',
   target: 'node24',
-  define: { __RIN_VERSION__: JSON.stringify(version) },
+  define: {
+    __RIN_VERSION__: JSON.stringify(version),
+    __RIN_GUIDE__: JSON.stringify(readFileSync(join(root, 'docs', 'AGENT-GUIDE.md'), 'utf8')),
+  },
   outfile: join(dist, 'cli.cjs'),
   logLevel: 'info',
 })

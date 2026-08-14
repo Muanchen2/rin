@@ -79,6 +79,11 @@ test('help and version exit 0', async () => {
     const version = runCli(['--version'], env)
     assert.equal(version.code, 0)
     assert.match(version.stdout.trim(), /^\d+\.\d+\.\d+$/)
+    const guide = runCli(['guide'], env)
+    assert.equal(guide.code, 0)
+    assert.match(guide.stdout, /Rin — Agent 记忆系统接入指南/)
+    assert.match(guide.stdout, /remember <id>/)
+    assert.match(guide.stdout, /handoff\//)
   } finally {
     await env.cleanup()
   }

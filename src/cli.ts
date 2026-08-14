@@ -59,6 +59,7 @@ Commands:
   script run <name> [-- args...]                                run a registered script
   script rm <name>                                              unregister a script
   script refresh                                                check registered files still exist
+  guide                                                         full agent guide (rules, id naming, scope)
   help                                                          show this help
   version                                                       show the version
 
@@ -169,6 +170,9 @@ function shortRev(revision: string): string {
 /** Compile-time version injected by the SEA build (esbuild define). */
 declare const __RIN_VERSION__: string | undefined
 
+/** Compile-time agent guide injected by the SEA build (esbuild define). */
+declare const __RIN_GUIDE__: string | undefined
+
 /** Read the package version: injected at SEA build time, else package.json. */
 function readPackageVersion(): string {
   if (typeof __RIN_VERSION__ === 'string' && __RIN_VERSION__ !== '') return __RIN_VERSION__
@@ -178,6 +182,17 @@ function readPackageVersion(): string {
     return parsed.version ?? '0.0.0'
   } catch {
     return '0.0.0'
+  }
+}
+
+/** The full agent guide: embedded in the SEA exe, or read from docs/. */
+function readGuide(): string {
+  if (typeof __RIN_GUIDE__ === 'string' && __RIN_GUIDE__ !== '') return __RIN_GUIDE__
+  try {
+    const path = join(dirname(fileURLToPath(import.meta.url)), '..', 'docs', 'AGENT-GUIDE.md')
+    return readFileSync(path, 'utf8')
+  } catch {
+    return 'rin guide unavailable — see docs/AGENT-GUIDE.md'
   }
 }
 
@@ -440,6 +455,7 @@ async function dispatch(ctx: CommandContext, command: string, args: readonly str
     case 'scope': return cmdScope(ctx)
     case 'script': return cmdScript(ctx, args)
     case 'scripts': return cmdScript(ctx, [])
+    case 'guide': process.stdout.write(`${readGuide()}\n`); return
     case 'help': process.stdout.write(`${USAGE}\n`); return
     case 'version': process.stdout.write(`${VERSION}\n`); return
     default: fail(ctx.json, EXIT_USAGE, `unknown command "${command}" — run "rin help"`)
