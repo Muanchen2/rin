@@ -8,7 +8,8 @@ harness 集成保留为"智能前端"，本仓库是存储核心的独立实现�
 
 ## 当前状态（2026-08-14）
 
-阶段 1（GitBackend 解耦）、阶段 2（MemoryService core）、阶段 3（rin CLI）完成：
+阶段 1（GitBackend 解耦）、阶段 2（MemoryService core）、阶段 3（rin CLI）、
+阶段 4a（本地全局安装）完成：
 
 - `src/git-backend.ts` — 存储核心，**零框架依赖**。唯一运行时钩子是构造注入的 `SpawnFn`
   （`(argv, cwd, options?) => Promise<{code, stdout, stderr}>`），git 命令知识（flag 顺序、
@@ -22,11 +23,14 @@ harness 集成保留为"智能前端"，本仓库是存储核心的独立实现�
   branch/branches/checkout/merge/archive/unarchive/remove/log/diff/init/scope/help/
   version），人类可读与 `--json` 双输出；成功 → stdout + exit 0，失败 → stderr +
   非零 exit（`--json` 时 stderr 为 `{"error": ...}`）；workspace = cwd，
-  central = `~/.dsh/memory`（`--central` 可覆盖）。bin 入口指向 `src/cli.ts`，
-  依赖 Node ≥ 24 原生 TS 直接执行。
+  central = `~/.dsh/memory`（`--central` 可覆盖）。
 - `src/types.ts` / `src/index.ts` — 数据模型与聚合导出。
 - 测试：55 个用例全绿（GitBackend 15 + MemoryService 25 + CLI 端到端 15），
   全部真实 git。CLI 测试 spawn 真进程、用临时 cwd 与临时 `--central`，不碰真实 store。
+
+分发（阶段 4a）：已 `npm i -g .` 全局安装，`rin` 命令本机任意目录可用
+（bin 指向 src/cli.ts，依赖 Node ≥ 24 原生 TS）。发布 npm registry 与 Node SEA
+单文件待定（包名 `rin` 已被占用，发布需用 `rin-cli`）。
 
 环境要求：Node ≥ 24（原生 TypeScript type-stripping，无需编译即可跑测试）。
 
@@ -35,7 +39,7 @@ harness 集成保留为"智能前端"，本仓库是存储核心的独立实现�
 ```sh
 npm run typecheck   # tsc --noEmit
 npm test            # node --test（真实 git 冒烟）
-node src/cli.ts <command> --help   # 或全局安装后直接 rin <command>
+rin <command>       # 全局安装后直接使用；开发期也可 node src/cli.ts <command>
 ```
 
 ## 路线
@@ -44,7 +48,7 @@ node src/cli.ts <command> --help   # 或全局安装后直接 rin <command>
 2. ✅ MemoryService 存储逻辑（remember/read/list/search/timeline/branch/checkout/merge/
    archive/remove/unarchive + serializeWrite 写锁 + chain 视图）
 3. ✅ `rin` CLI：子命令解析 + 人类可读 / `--json` 双输出，scope 解析（cwd 祖先链 + central）
-4. ⬜ 分发：npm 全局包（`npm i -g .` 或发布）→ Node SEA 单文件
+4. ✅ 分发 a：`npm i -g .` 本地全局安装；⬜ 发布 npm registry（改名 rin-cli）、⬜ Node SEA 单文件
 5. ⬜ harness 插件保留现状，CLI 稳定后切 core 去重
 6. ⬜ 测试：CLI 端到端冒烟（已基本覆盖，可补 harness 对接用例）
 
