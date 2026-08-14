@@ -5,6 +5,7 @@ Cursor / 其他）在项目里读写持久记忆——新会话不用重新解�
 记忆池。
 
 - **跨会话记忆**：`rin remember` 一条命令沉淀项目经验，下一个会话直接 `rin list` / `rin read` / `rin search` 接上
+- **换 agent 无痛接续**：记忆在独立存储层，不绑定任何 agent 软件——这个 agent 额度用完/换个工具，开另一个 agent `rin status` + `rin read handoff/xxx` 就能无缝接手（交接单机制专为此设计）
 - **多 agent 共享**：同项目的所有 AI 用同一个记忆库，不重复劳动
 - **隐私隔离**：记忆库与代码仓库强制隔离，推代码到 GitHub 也不会带出记忆
 - **零依赖**：单文件自带运行环境（免 Node、免 git），拷走即用；新会话 AI 跑 `rin guide` 自学习

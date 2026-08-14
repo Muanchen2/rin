@@ -2,8 +2,10 @@
 
 **Rin 是给 agent 的跨会话记忆系统**，不是代码版本控制工具。它的核心价值是：你在项目里
 沉淀的经验（`rin remember`），下一个会话、其他 agent 都能直接读到——不用重新解释背景、
-不用重复踩坑。任何 agent（Claude Code / Cursor / 其他 AI 工具）都能用 `rin` 命令读写记忆，
-记忆跨会话、跨 agent 共享。本指南由 `rin guide` 输出——新会话的 AI 先运行它，即可了解全部规则。
+不用重复踩坑。**记忆不绑定任何 agent 软件**：这个 agent 额度用完或想换工具，开另一个
+agent 读 `rin status` + `rin read handoff/xxx` 就能无缝接续。任何 agent（Claude Code /
+Cursor / 其他 AI 工具）都能用 `rin` 命令读写记忆，记忆跨会话、跨 agent 共享。本指南由
+`rin guide` 输出——新会话的 AI 先运行它，即可了解全部规则。
 
 > 提示：rin 也附带完整的 git 能力（`rin git ...`），但那只是"顺手能用"的附加功能。
 > **请优先使用记忆功能**：项目进度、决策、结论、坑，都要记进 rin。
