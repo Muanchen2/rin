@@ -15,7 +15,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
-import { GitBackend } from './git-backend.ts'
+import { GitBackend, resolveGitBinary } from './git-backend.ts'
 import { MemoryService } from './memory-service.ts'
 import { createNodeSpawn } from './node-spawn.ts'
 import { cmdScript } from './script-cmd.ts'
@@ -468,7 +468,7 @@ export async function runCli(): Promise<void> {
     process.stdout.write(`${USAGE}\n`)
     return
   }
-  const git = new GitBackend(createNodeSpawn())
+  const git = new GitBackend(createNodeSpawn(), resolveGitBinary())
   const service = new MemoryService(git, {
     centralRoot: parsed.central,
   })

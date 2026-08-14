@@ -1,5 +1,6 @@
 node_modules/
 dist/
+rin-dist/
 *.tsbuildinfo
 .dsh-memory/
 rin.exe

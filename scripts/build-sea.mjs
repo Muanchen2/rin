@@ -15,7 +15,7 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -65,4 +65,25 @@ await inject(
   { sentinelFuse: 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2' },
 )
 
+// [5] assemble a self-contained distribution folder: rin.exe + portable git.
+// The exe looks for <exe-dir>/git/cmd/git.exe first (see resolveGitBinary),
+// so a machine without git installed still works. The full Git for Windows
+// tree is copied for now; swapping in the official MinGit (~50 MB) instead
+// shrinks the folder considerably.
+const distDir = join(root, 'rin-dist')
+mkdirSync(distDir, { recursive: true })
+copyFileSync(outExe, join(distDir, 'rin.exe'))
+const gitSource = process.env.RIN_GIT_ROOT ?? 'D:\\Software\\Utilities\\git\\Git'
+const gitTarget = join(distDir, 'git')
+if (existsSync(join(gitTarget, 'cmd', 'git.exe'))) {
+  console.log('[5/5] git already bundled — skipping copy')
+} else if (existsSync(join(gitSource, 'cmd', 'git.exe'))) {
+  console.log(`[5/5] copying portable git (${gitSource}) — this can take a minute…`)
+  await import('node:fs/promises').then(fs => fs.cp(gitSource, gitTarget, { recursive: true }))
+} else {
+  console.warn('[5/5] WARNING: no git source found (set RIN_GIT_ROOT); rin.exe will rely on git on PATH')
+}
+
 console.log(`\nbuilt: ${outExe}`)
+console.log(`distribution: ${join(distDir, 'rin.exe')} + git/ — copy the whole folder to any machine`) 
+console.log('(no Node, no git install needed)')
