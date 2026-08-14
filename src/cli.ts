@@ -12,7 +12,7 @@
  */
 
 import { spawn } from 'node:child_process'
-import { readFileSync, writeFileSync, writeSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync, writeSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
@@ -443,14 +443,55 @@ async function cmdInit(ctx: CommandContext): Promise<void> {
       codeRepo = repoRoot
     }
   }
+  // Write an AGENTS.md project convention file (loaded automatically by
+  // Claude Code / Cursor / Copilot etc. every session) so agents get the rin
+  // memory workflow at the architecture level — the closest thing to the
+  // harness front-end for standalone agent software.
+  if (ctx.scope !== 'central') {
+    const agentsFile = join(CWD, 'AGENTS.md')
+    try {
+      if (!existsSync(agentsFile)) {
+        writeFileSync(agentsFile, agentsTemplate(), 'utf8')
+      }
+    } catch {
+      // best-effort; the guide + status nudges still work without it
+    }
+  }
   if (ctx.json) {
-    out(ctx.json, () => '', { store: dir, codeRepo })
+    out(ctx.json, () => '', { store: dir, codeRepo, agents: join(CWD, 'AGENTS.md') })
     return
   }
   process.stdout.write(`initialized memory store: ${dir}\n`)
   if (codeRepo !== undefined) process.stdout.write(`initialized code repo: ${codeRepo}\n`)
+  process.stdout.write(`agents convention: ${join(CWD, 'AGENTS.md')}\n`)
   process.stdout.write('next: record the first memory with `rin remember <id> -t <标题> --content <内容>`\n')
   process.stdout.write('      or run `rin status` to see the project memory overview\n')
+}
+
+/** The AGENTS.md convention template (auto-loaded by agent software). */
+function agentsTemplate(): string {
+  return `# 项目约定 — 记忆系统
+
+本项目使用 **rin** 记忆系统（跨会话项目经验，供所有 agent 共享）。
+
+## 会话开始
+
+1. 运行 \`rin status\` 查看项目记忆总览与未完成交接单
+2. 有交接单时先 \`rin read handoff/<任务>\` 衔接
+3. 相关经验用 \`rin search <关键词>\` 查找
+
+## 会话过程
+
+- 项目进展、决策、结论、坑：\`rin remember <id> -t <标题> --content <内容>\`
+  （id 用 kebab-case + / 分层，如 \`bugfix/xxx\`、\`design/xxx\`；中文放标题内容）
+- 任务没做完：写交接单 \`rin remember handoff/<任务> -t <标题> --content "目标: …\\n进度: …\\n下一步: …\\n遗留坑: …"\`
+- 测试/工具脚本：\`rin script add <路径> -d 用途\` 登记，多会话复用
+
+## 代码版本控制（附带能力）
+
+\`rin git ...\` 可用（如 \`rin git add/commit\`）；记忆与代码仓库已强制隔离，
+推代码不会带出记忆。
+`
 }
 
 /**

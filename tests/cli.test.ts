@@ -568,3 +568,22 @@ test('rin init --memory-only creates the store without a code repo', async () =>
     await env.cleanup()
   }
 })
+
+test('rin init writes an AGENTS.md convention file for agent software', async () => {
+  const env = await makeEnv()
+  try {
+    const init = runCli(['init'], env)
+    assert.equal(init.code, 0, init.stderr)
+    const agents = await readFile(join(env.cwd, 'AGENTS.md'), 'utf8')
+    assert.match(agents, /rin/)
+    assert.match(agents, /rin status/)
+    assert.match(agents, /rin remember/)
+    // idempotent: a second init does not overwrite it
+    const before = await readFile(join(env.cwd, 'AGENTS.md'), 'utf8')
+    runCli(['init'], env)
+    const after = await readFile(join(env.cwd, 'AGENTS.md'), 'utf8')
+    assert.equal(after, before)
+  } finally {
+    await env.cleanup()
+  }
+})
