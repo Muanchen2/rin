@@ -16,7 +16,8 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --test"
+    "test": "node --test",
+    "stress": "node scripts/concurrency-stress.ts"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

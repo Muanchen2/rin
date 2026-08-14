@@ -129,12 +129,18 @@ export class GitBackend {
    * @returns the new HEAD revision, or undefined when nothing was staged.
    */
   async commit(dir: string, commitMessage: string): Promise<string | undefined> {
+    const debug = process.env.RIN_LOCK_DEBUG === '1'
     const staged = await this.git(dir, ['add', '-A'])
+    if (debug) console.error(`[commit] pid=${process.pid} add code=${staged.code} out=${JSON.stringify(staged.stdout)} err=${JSON.stringify(staged.stderr)}`)
     if (staged.code !== 0) throw new Error(`memory git add failed: ${staged.stderr}`)
     const changed = await this.git(dir, ['status', '--porcelain'])
+    if (debug) console.error(`[commit] pid=${process.pid} status out=${JSON.stringify(changed.stdout)}`)
     if (changed.stdout.trim() === '') return undefined
     const committed = await this.git(dir, ['-c', 'user.name=rin', '-c', 'user.email=rin@localhost', 'commit', '-q', '-m', commitMessage])
-    if (committed.code !== 0) throw new Error(`memory git commit failed: ${committed.stderr}`)
+    if (debug) console.error(`[commit] pid=${process.pid} commit code=${committed.code} out=${JSON.stringify(committed.stdout)} err=${JSON.stringify(committed.stderr)}`)
+    if (committed.code !== 0) {
+      throw new Error(`memory git commit failed (exit ${committed.code}): out=${JSON.stringify(committed.stdout.trim())} err=${JSON.stringify(committed.stderr.trim())}`)
+    }
     const rev = await this.git(dir, ['rev-parse', 'HEAD'])
     return rev.stdout.trim() || undefined
   }

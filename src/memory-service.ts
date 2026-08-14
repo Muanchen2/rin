@@ -17,9 +17,9 @@
  */
 
 import { createHash } from 'node:crypto'
-import { mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 
 import { GitBackend } from './git-backend.ts'
 import type {
@@ -68,6 +68,20 @@ function serializeWrite<T>(task: () => Promise<T>): Promise<T> {
   return run
 }
 
+/** Write a lock debug line: to stderr when RIN_LOCK_DEBUG=1, to a per-pid
+ * temp file when RIN_LOCK_DEBUG=file (interleaved stderr is unreadable under
+ * heavy concurrency). */
+function lockLog(...parts: unknown[]): void {
+  const mode = process.env.RIN_LOCK_DEBUG
+  if (mode === undefined || mode === '') return
+  const line = `[${new Date().toISOString()}] ${parts.join(' ')}\n`
+  if (mode === 'file') {
+    void appendFile(join(tmpdir(), `rin-lock-${process.pid}.log`), line).catch(() => {})
+  } else {
+    process.stderr.write(line)
+  }
+}
+
 /**
  * Cross-process write lock, one lock file per store.
  *
@@ -81,34 +95,82 @@ function serializeWrite<T>(task: () => Promise<T>): Promise<T> {
  * reclaimed.
  */
 const WRITE_LOCK_STALE_MS = 30_000
-const WRITE_LOCK_RETRIES = 30
+/** 300 × 100ms = 30s of queueing headroom; a burst of concurrent writers
+ * (e.g. an interop test storm) may each hold the lock for ~0.7s, so a 3s cap
+ * made legitimate waiters fail with "store is busy". */
+const WRITE_LOCK_RETRIES = 300
 const WRITE_LOCK_RETRY_DELAY_MS = 100
 
 /** Run `task` while holding the store's cross-process write lock. */
 async function withWriteLock<T>(storeDir: string, task: () => Promise<T>): Promise<T> {
   const lockPath = writeLockPath(storeDir)
+  const debug = process.env.RIN_LOCK_DEBUG === '1'
+  lockLog(`trying ${lockPath}`)
+  let acquiredAt = -1
   for (let attempt = 0; ; attempt++) {
     try {
       const handle = await open(lockPath, 'wx')
       await handle.writeFile(`${process.pid} ${Date.now()}\n`)
       await handle.close()
+      acquiredAt = Date.now()
+      // reap tombstones from previous releases (no lock semantics)
+      await reapTombs(lockPath)
       break
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      lockLog(`wx EEXIST attempt=${attempt}`)
       if (attempt >= WRITE_LOCK_RETRIES) {
         throw new Error('memory: store is busy, another writer holds the lock')
       }
       if (await isStaleWriteLock(lockPath)) {
+        lockLog(`reclaiming stale lock`)
         await rm(lockPath, { force: true }).catch(() => {})
         continue
       }
       await new Promise(resolve => setTimeout(resolve, WRITE_LOCK_RETRY_DELAY_MS))
     }
   }
+  lockLog(`acquired at ${acquiredAt}`)
   try {
+    if (debug) await new Promise(resolve => setTimeout(resolve, process.env.RIN_LOCK_HOLD_MS === undefined ? 800 : Number(process.env.RIN_LOCK_HOLD_MS)))
     return await task()
   } finally {
-    await rm(lockPath, { force: true }).catch(() => {})
+    lockLog(`releasing at ${Date.now()}`)
+    // Release by RENAMING our own lock to a tombstone — never by deleting.
+    // On Windows, DeleteFile on a file another handle has open (e.g. a stale
+    // check reading it, or antivirus scanning it) puts the file into
+    // delete-pending state; during that window CreateFile can succeed and
+    // "re-create" the lock, and the finishing delete then removes that fresh
+    // lock — handing the lock to two writers. MoveFileEx has no such pending
+    // state: it atomically moves whatever file the path holds at that
+    // instant, and while we hold the lock no other writer can re-create it
+    // (their `wx` fails with EEXIST), so the rename can only move our own
+    // lock. If the rename fails (sharing violation etc.), the lock is left
+    // behind and writers eventually fail with "store is busy" — far safer
+    // than two writers at once.
+    try {
+      const content = await readFile(lockPath, 'utf8')
+      if (content.startsWith(`${process.pid} `)) {
+        await rename(lockPath, `${lockPath}.tomb-${process.pid}-${Date.now()}`)
+      }
+    } catch {
+      // lock already gone: nothing to release
+    }
+  }
+}
+
+/** Remove a store's accumulated tombstones (they carry no lock semantics). */
+async function reapTombs(lockPath: string): Promise<void> {
+  try {
+    const dir = dirname(lockPath)
+    const base = basename(lockPath)
+    for (const name of await readdir(dir)) {
+      if (name.startsWith(`${base}.tomb-`)) {
+        await rm(join(dir, name), { force: true }).catch(() => {})
+      }
+    }
+  } catch {
+    // temp dir unreadable: tombstones are harmless
   }
 }
 
@@ -118,14 +180,39 @@ function writeLockPath(storeDir: string): string {
   return join(tmpdir(), `rin-${digest}.lock`)
 }
 
-/** Whether a lock file looks abandoned (missing/broken stamp, or too old). */
+/**
+ * Whether a lock file looks abandoned.
+ *
+ * Only a lock whose content carries a parseable stamp older than
+ * {@link WRITE_LOCK_STALE_MS} is reclaimed. Empty or unreadable content is
+ * treated as HELD: it usually means another writer just created the lock and
+ * is still stamping it. A mtime-based fallback is deliberately NOT used —
+ * under Windows delete/recreate races `stat().mtimeMs` was observed to return
+ * 0, which made a brand-new lock look ~20 days old and got it reclaimed while
+ * its owner was mid-write. A crashed writer that leaves an empty lock stalls
+ * writers with a clear "store is busy" error until removed manually, which is
+ * far safer than two writers holding the lock at once.
+ */
 async function isStaleWriteLock(lockPath: string): Promise<boolean> {
   try {
     const content = await readFile(lockPath, 'utf8')
-    const timestamp = Number(content.trim().split(/\s+/).at(-1))
-    if (!Number.isFinite(timestamp)) return true
-    return Date.now() - timestamp > WRITE_LOCK_STALE_MS
+    // A valid stamp is exactly "<pid> <timestamp>\n". Anything else — empty
+    // content mid-initialization, a half-written stamp, garbage — is treated
+    // as HELD. Caution: Number('') is 0, so parsing a blank stamp as a
+    // timestamp would make a brand-new lock look ~20 days old and get it
+    // reclaimed while its owner is still stamping it; the strict regex is
+    // what prevents that.
+    const match = /^(\d+) (\d+)\n?$/.exec(content)
+    if (match === null) {
+      lockLog(`stale-check ${lockPath} content=${JSON.stringify(content)} malformed => held`)
+      return false
+    }
+    const timestamp = Number(match[2])
+    const stale = Date.now() - timestamp > WRITE_LOCK_STALE_MS
+    lockLog(`stale-check ${lockPath} content=${JSON.stringify(content)} age=${Date.now() - timestamp}ms stale=${stale}`)
+    return stale
   } catch {
+    lockLog(`stale-check ${lockPath} unreadable => held`)
     return false
   }
 }
@@ -161,8 +248,12 @@ export class MemoryService {
     input: { id: string; title: string; content: string; message?: string },
   ): Promise<MemoryWriteResult> {
     return serializeWrite(async () => {
-      const dir = await this.resolveStore(scope, workspace)
+      // store dir is resolved (not initialized) before the lock; git init
+      // itself runs INSIDE the lock so concurrent first-writes cannot race
+      // repository creation against each other's commits.
+      const dir = this.storeDir(scope, workspace)
       return withWriteLock(dir, async () => {
+        await this.git.ensureRepo(dir)
         const relPath = nodePath(input.id)
         await writeUtf8(join(dir, relPath), `# ${input.title}\n\n${input.content}\n`)
         await this.git.commit(dir, input.message ?? `memory: ${input.title}`)
@@ -437,7 +528,11 @@ export class MemoryService {
    * @returns the store directory.
    */
   async ensureStore(scope: MemoryScope, workspace: string | undefined): Promise<string> {
-    return this.resolveStore(scope, workspace)
+    const dir = this.storeDir(scope, workspace)
+    return withWriteLock(dir, async () => {
+      await this.git.ensureRepo(dir)
+      return dir
+    })
   }
 
   /**
@@ -495,8 +590,9 @@ export class MemoryService {
     const error = branchNameError(name)
     if (error !== undefined) throw new Error(error)
     return serializeWrite(async () => {
-      const dir = await this.resolveStore(scope, workspace)
+      const dir = this.storeDir(scope, workspace)
       return withWriteLock(dir, async () => {
+        await this.git.ensureRepo(dir)
         await this.git.createBranch(dir, name)
         return { branch: name }
       })
@@ -506,8 +602,9 @@ export class MemoryService {
   /** Switch to an existing branch. */
   async checkout(scope: MemoryScope, workspace: string | undefined, name: string): Promise<{ branch: string }> {
     return serializeWrite(async () => {
-      const dir = await this.resolveStore(scope, workspace)
+      const dir = this.storeDir(scope, workspace)
       return withWriteLock(dir, async () => {
+        await this.git.ensureRepo(dir)
         await this.git.checkoutBranch(dir, name)
         return { branch: name }
       })
@@ -545,8 +642,9 @@ export class MemoryService {
     strategy?: 'ours' | 'theirs',
   ): Promise<MergeResult> {
     return serializeWrite(async () => {
-      const dir = await this.resolveStore(scope, workspace)
+      const dir = this.storeDir(scope, workspace)
       return withWriteLock(dir, async () => {
+        await this.git.ensureRepo(dir)
         const headBefore = await this.git.revParseHead(dir)
         const clean = await this.git.startMerge(dir, from, strategy)
         if (clean) {
@@ -580,8 +678,9 @@ export class MemoryService {
    */
   async remove(scope: MemoryScope, workspace: string | undefined, id: string): Promise<void> {
     return serializeWrite(async () => {
-      const dir = await this.resolveStore(scope, workspace)
+      const dir = this.storeDir(scope, workspace)
       return withWriteLock(dir, async () => {
+        await this.git.ensureRepo(dir)
         const relPath = nodePath(id)
         if (await this.git.readFile(dir, relPath) === undefined) {
           throw new Error(`memory: no memory "${id}" to remove`)
@@ -604,8 +703,9 @@ export class MemoryService {
    */
   async archive(scope: MemoryScope, workspace: string | undefined, id: string): Promise<{ id: string }> {
     return serializeWrite(async () => {
-      const dir = await this.resolveStore(scope, workspace)
+      const dir = this.storeDir(scope, workspace)
       return withWriteLock(dir, async () => {
+        await this.git.ensureRepo(dir)
         const relPath = nodePath(id)
         if (await this.git.readFile(dir, relPath) === undefined) {
           throw new Error(`memory: no memory "${id}" to archive`)
@@ -630,8 +730,9 @@ export class MemoryService {
    */
   async unarchive(scope: MemoryScope, workspace: string | undefined, id: string): Promise<{ id: string }> {
     return serializeWrite(async () => {
-      const dir = await this.resolveStore(scope, workspace)
+      const dir = this.storeDir(scope, workspace)
       return withWriteLock(dir, async () => {
+        await this.git.ensureRepo(dir)
         const archived = id.startsWith('archive/') ? id : `archive/${id}`
         const relPath = nodePath(archived)
         if (await this.git.readFile(dir, relPath) === undefined) {
