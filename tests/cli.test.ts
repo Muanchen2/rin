@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 /**
  * End-to-end smoke tests for the `rin` CLI: spawn real `node src/cli.ts`
  * processes in temp directories and assert on stdout/stderr/exit codes.
@@ -190,11 +191,11 @@ test('search without --scope walks the cwd chain, JSON keeps store grouping', as
 test('central store works with --scope central and a custom --central root', async () => {
   const env = await makeEnv()
   try {
-    const saved = runCli(['remember', 'tool/git', '-t', 'Git', '--content', 'D:\\Software\\Utilities\\git', '--scope', 'central', '--central', env.central], env)
+    const saved = runCli(['remember', 'tool/git', '-t', 'Git', '--content', '/usr/bin/git', '--scope', 'central', '--central', env.central], env)
     assert.equal(saved.code, 0, saved.stderr)
     const read = runCli(['read', 'tool/git', '--scope', 'central', '--central', env.central, '--json'], env)
     const parsed = asJson(read) as { node: { content: string } }
-    assert.equal(parsed.node.content, 'D:\\Software\\Utilities\\git')
+    assert.equal(parsed.node.content, '/usr/bin/git')
   } finally {
     await env.cleanup()
   }

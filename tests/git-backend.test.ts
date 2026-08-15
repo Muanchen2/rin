@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 /**
  * Smoke tests for the framework-free GitBackend core, running real git.
  *
@@ -229,10 +230,18 @@ test('showFile reads content at a given revision', async () => {
   }
 })
 
-test('custom gitBinary absolute path works (Windows git install)', async () => {
+test('custom gitBinary absolute path works (Windows git install)', async (t) => {
+  // resolve a real git executable from PATH (any git works — the point is
+  // the absolute-path injection path, not a specific install location)
+  const where = await new Promise<string | undefined>((resolve) => {
+    createNodeSpawn()(['where', 'git'], process.cwd()).then(r => resolve(r.code === 0 ? r.stdout.split(/\r?\n/)[0].trim() : undefined)).catch(() => resolve(undefined))
+  })
+  if (!where) {
+    t.skip('no git on PATH to test absolute gitBinary injection')
+    return
+  }
   const dir = await mkdtemp(join(tmpdir(), 'rin-test-'))
-  const absGit = 'D:\\Software\\Utilities\\git\\Git\\cmd\\git.exe'
-  const backend = new GitBackend(createNodeSpawn(), absGit)
+  const backend = new GitBackend(createNodeSpawn(), where)
   try {
     await backend.ensureRepo(dir)
     assert.equal((await stat(join(dir, '.git'))).isDirectory(), true)

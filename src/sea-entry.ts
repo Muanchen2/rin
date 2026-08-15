@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 /**
  * SEA (single-executable) entry: CommonJS-compatible bootstrap for runCli.
  *

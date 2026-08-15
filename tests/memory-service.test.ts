@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 /**
  * Tests for the framework-free MemoryService over real git.
  *
@@ -102,10 +103,10 @@ test('returns the complete change history of a node, newest first', async () => 
 test('serves the central store without a workspace path', async () => {
   const bed = await makeService()
   try {
-    await rememberNode(bed, 'central', 'tool/git', 'Git 路径', 'D:\\Software\\Utilities\\git')
+    await rememberNode(bed, 'central', 'tool/git', 'Git 路径', '/usr/bin/git')
     const read = await bed.service.read('central', undefined, 'tool/git')
     assert.ok(read)
-    assert.equal(read.node.content, 'D:\\Software\\Utilities\\git')
+    assert.equal(read.node.content, '/usr/bin/git')
     assert.deepEqual(await bed.service.list('central', undefined), ['tool/git'])
   } finally {
     await bed.cleanup()

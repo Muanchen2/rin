@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: GPL-3.0-or-later
 /**
  * `rin` — standalone memory CLI, like git for cross-session project experience.
  *

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 /**
  * Node `child_process` implementation of {@link SpawnFn} for standalone use.
  *

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 /**
  * `rin script` — register, list, inspect, run, and refresh project scripts.
  *

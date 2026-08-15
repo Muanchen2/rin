@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 /**
  * Git-backed store for Rin memory — core, framework-free.
  *

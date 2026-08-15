@@ -1,4 +1,4 @@
-﻿# rin 跨 Agent 互操作测试任务包
+# rin 跨 Agent 互操作测试任务包
 
 目标：让不同的 agent 软件（Claude Code / Cursor / 其他 AI 工具）在各自环境里调用
 `rin` 命令，验证：基本可用、读写互通、JSON 契约、错误处理。
@@ -13,15 +13,15 @@
 
 1. 建测试目录（所有 agent 共用）：
    ```
-   D:\Temp\测试用\2026-8-14\          # 场景 A：共享 workspace
-   D:\Temp\测试用\2026-8-14\central   # 场景 B：共享 central store
+   <interop-dir>\          # 场景 A：共享 workspace
+   <interop-dir>\central   # 场景 B：共享 central store
    ```
 2. 每个 agent 取一个代号（kebab-case，小写），本包示例：`claude`、`cursor`、`other`。
    所有节点 id 用 `agent-<代号>/...` 前缀，避免互相覆盖。
 
 ## 场景 A：共享 workspace（同一 cwd）
 
-所有 agent 在 `D:\Temp\测试用\2026-8-14` 目录下执行命令（cwd 相同 → 同一 `.dsh-memory`）。
+所有 agent 在 `<interop-dir>` 目录下执行命令（cwd 相同 → 同一 `.dsh-memory`）。
 
 ### T1 基础（每个 agent 独立完成）
 
@@ -57,10 +57,10 @@ rin timeline agent-claude/hello        # 期望：2 条记录，author 时间不
 
 ```sh
 rin remember agent-<代号>/note -t "<代号> 的 central 笔记" \
-  --content "跨目录写入 central store" --scope central --central D:\Temp\测试用\2026-8-14\central
-rin read agent-<代号>/note --scope central --central D:\Temp\测试用\2026-8-14\central
-rin search "central 笔记" --scope central --central D:\Temp\测试用\2026-8-14\central --json
-rin read agent-cursor/note --scope central --central D:\Temp\测试用\2026-8-14\central   # 读别人的
+  --content "跨目录写入 central store" --scope central --central <interop-dir>\central
+rin read agent-<代号>/note --scope central --central <interop-dir>\central
+rin search "central 笔记" --scope central --central <interop-dir>\central --json
+rin read agent-cursor/note --scope central --central <interop-dir>\central   # 读别人的
 ```
 
 ## 场景 C：JSON 契约与错误处理（每个 agent 都要过）
@@ -92,7 +92,7 @@ rin remove agent-<代号>/中文节点        # 清理
 ```sh
 rin remove agent-<代号>/hello          # 删自己创建的节点（含接力节点）
 rin list                               # 期望：只剩其他 agent 未清理的，最后全部清空
-rin scope --central D:\Temp\测试用\2026-8-14\central   # 场景 B 清理前先 list 再逐个 remove
+rin scope --central <interop-dir>\central   # 场景 B 清理前先 list 再逐个 remove
 ```
 
 ## 验收清单
@@ -136,5 +136,5 @@ rin scope --central D:\Temp\测试用\2026-8-14\central   # 场景 B 清理前�
   （`D:\Temp\...`）。Git Bash 的 `/d/Temp/...` 会被 Node 按字面量解析到当前盘的
   `\d\Temp\...`（显示 saved 但写到错误位置）。Git Bash 下用 `D:\Temp\...` 或
   `cygpath -w /d/Temp/...` 转换后再传。
-- **测试目录别用真实 central**：场景 B 的 `--central` 一定要指向 `D:\Temp\测试用\2026-8-14\central`，
+- **测试目录别用真实 central**：场景 B 的 `--central` 一定要指向 `<interop-dir>\central`，
   不要省略（省略会写到真实 `~/.dsh/memory`）。

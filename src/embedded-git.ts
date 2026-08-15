@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 /**
  * Embedded portable-git extraction for the single-file `rin.exe`.
  *

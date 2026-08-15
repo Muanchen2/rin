@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 /**
  * Concurrency stress test for the `rin` CLI: many real processes writing the
  * same store at once, then a full integrity audit.
