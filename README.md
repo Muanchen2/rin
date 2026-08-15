@@ -1,6 +1,8 @@
 <div align="center">
 
-# 🗂️ Rin
+<img src="assets/rin-logo.png" alt="Rin" width="128" />
+
+# Rin
 
 **Cross-session memory for AI agents.** A single 126 MB `rin.exe` that lets any AI —
 Claude Code, Cursor, or anything else — read and write persistent project memory.

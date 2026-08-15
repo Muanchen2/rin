@@ -1,6 +1,8 @@
 <div align="center">
 
-# 🗂️ Rin
+<img src="assets/rin-logo.png" alt="Rin" width="128" />
+
+# Rin
 
 **给 agent 的跨会话记忆系统。** 一个 126MB 的单文件 `rin.exe`，让任何 AI ——
 Claude Code、Cursor 或任何其他工具 —— 都能在项目里读写持久记忆。
