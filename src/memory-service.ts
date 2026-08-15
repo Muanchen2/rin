@@ -709,6 +709,41 @@ export class MemoryService {
   }
 
   /**
+   * Restore a memory node to a previous revision, committed as a new change.
+   * The revert itself lands on the timeline, so nothing is ever lost.
+   * @param scope - which store to operate on.
+   * @param workspace - workspace path (used only for `scope: 'workspace'`).
+   * @param id - the memory node id.
+   * @param revision - the git revision to restore (from `timeline`).
+   * @returns the reverted node and its updated timeline.
+   * @throws when the revision does not contain the node.
+   */
+  async revert(
+    scope: MemoryScope,
+    workspace: string | undefined,
+    id: string,
+    revision: string,
+  ): Promise<MemoryWriteResult> {
+    return serializeWrite(async () => {
+      const dir = await this.pickStoreDir(scope, workspace)
+      return withWriteLock(dir, async () => {
+        await this.git.ensureRepo(dir)
+        const relPath = nodePath(id)
+        const content = await this.git.showFile(dir, revision, relPath)
+        if (content === undefined) {
+          throw new Error(`memory: revision "${revision}" does not contain "${id}"`)
+        }
+        await writeUtf8(join(dir, relPath), content)
+        await this.git.commit(dir, `memory: revert ${id} to ${revision.slice(0, 12)}`)
+        return {
+          node: { id, title: firstHeading(content) ?? id, content: stripHeading(content), scope, branch: 'default' },
+          timeline: await this.timeline(scope, workspace, id),
+        }
+      })
+    })
+  }
+
+  /**
    * Permanently delete a node from a store, committed so the removal is
    * recorded and revertable through git history.
    * @param scope - which store to remove from.

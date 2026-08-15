@@ -504,6 +504,33 @@ test('remember turns literal \\n in content into real newlines', async () => {
   }
 })
 
+test('rin revert restores a memory to a previous revision', async () => {
+  const env = await makeEnv()
+  try {
+    runCli(['remember', 'doc', '-t', 'Doc', '--content', 'v1'], env)
+    runCli(['remember', 'doc', '-t', 'Doc', '--content', 'v2'], env)
+    runCli(['remember', 'doc', '-t', 'Doc', '--content', 'v3'], env)
+    const timeline = asJson(runCli(['timeline', 'doc', '--json'], env)) as Array<{ revision: string }>
+    const v1Rev = timeline[2]!.revision
+
+    const reverted = runCli(['revert', 'doc', '--to', v1Rev], env)
+    assert.equal(reverted.code, 0, reverted.stderr)
+    const read = asJson(runCli(['read', 'doc', '--json'], env)) as { node: { content: string } }
+    assert.equal(read.node.content, 'v1')
+    // the revert itself lands on the timeline
+    const after = asJson(runCli(['timeline', 'doc', '--json'], env)) as Array<{ message: string }>
+    assert.match(after[0]!.message, /revert doc/)
+
+    // usage errors
+    assert.equal(runCli(['revert', 'doc'], env).code, 2)
+    const badRev = runCli(['revert', 'doc', '--to', 'deadbeef'], env)
+    assert.equal(badRev.code, 1)
+    assert.match(badRev.stderr, /does not contain/)
+  } finally {
+    await env.cleanup()
+  }
+})
+
 test('rin status shows the project memory overview and handoffs', async () => {
   const env = await makeEnv()
   try {

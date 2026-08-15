@@ -52,6 +52,7 @@ Commands:
   remove <id>                                                   permanently delete a node
   log                                                           repository commit history
   diff <id>                                                     diff a node's last change
+  revert <id> --to <revision>                                  restore a memory to a past revision
   init [--memory-only]                                     ensure memory store (+ code git repo by default)
   status                                                        project memory overview (run at session start)
   scope                                                         show the cwd ancestor store chain
@@ -129,7 +130,7 @@ function parseArgs(argv: readonly string[]): ParsedArgs {
         continue
       }
       const longName = name === 't' ? 'title' : name === 'm' ? 'message' : name === 'd' ? 'description' : name
-      if (longName === 'central' || longName === 'title' || longName === 'message' || longName === 'content' || longName === 'prefix' || longName === 'description') {
+      if (longName === 'central' || longName === 'title' || longName === 'message' || longName === 'content' || longName === 'prefix' || longName === 'description' || longName === 'to') {
         const { value, next } = takeValue(name, inline, index)
         options[longName] = value
         if (longName === 'central') central = value
@@ -421,6 +422,21 @@ async function cmdDiff(ctx: CommandContext, args: readonly string[]): Promise<vo
   out(ctx.json, () => diff ?? '', { id, diff: diff ?? '' })
 }
 
+/** `rin revert <id> --to <revision>` — restore a memory to a past revision. */
+async function cmdRevert(ctx: CommandContext, args: readonly string[]): Promise<void> {
+  const id = args[0]
+  const revision = ctx.options.to
+  if (id === undefined || revision === undefined) {
+    fail(ctx.json, EXIT_USAGE, 'revert requires <id> and --to <revision>')
+  }
+  const result = await ctx.service.revert(ctx.scope, ctx.workspaceOf(), id, revision)
+  out(
+    ctx.json,
+    () => `reverted ${id} to ${shortRev(revision)} (now ${result.timeline[0]?.revision === undefined ? '?' : shortRev(result.timeline[0]!.revision)})`,
+    result,
+  )
+}
+
 /** The store directory for the context's scope (workspace = cwd). */
 async function storeDirOf(ctx: CommandContext): Promise<string> {
   return ctx.service.storeDirOf(ctx.scope, ctx.workspaceOf())
@@ -688,6 +704,7 @@ async function dispatch(ctx: CommandContext, command: string, args: readonly str
     case 'remove': return cmdRemove(ctx, args)
     case 'log': return cmdLog(ctx)
     case 'diff': return cmdDiff(ctx, args)
+    case 'revert': return cmdRevert(ctx, args)
     case 'init': return cmdInit(ctx)
     case 'status': return cmdStatus(ctx)
     case 'scope': return cmdScope(ctx)
