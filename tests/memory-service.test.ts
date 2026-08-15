@@ -162,8 +162,8 @@ test('scans nested directories recursively and ignores .git and README.md', asyn
   const bed = await makeService()
   try {
     await rememberNode(bed, 'workspace', 'dir/sub/node', 'Nested', 'deep')
-    await writeFile(join(bed.workspace, '.dsh-memory', 'README.md'), '# store readme\n', 'utf8')
-    await writeFile(join(bed.workspace, '.dsh-memory', 'dir', 'plain.txt'), 'not a node', 'utf8')
+    await writeFile(join(bed.workspace, '.rin', 'README.md'), '# store readme\n', 'utf8')
+    await writeFile(join(bed.workspace, '.rin', 'dir', 'plain.txt'), 'not a node', 'utf8')
     const ids = await bed.service.list('workspace', bed.workspace)
     assert.deepEqual(ids, ['dir/sub/node'])
   } finally {
@@ -209,13 +209,13 @@ test('walks the ancestor chain: nearest first, skipping and never creating absen
   try {
     const deep = join(bed.workspace, 'l1', 'l2')
     await mkdir(deep, { recursive: true })
-    const deepStore = join(deep, '.dsh-memory')
+    const deepStore = join(deep, '.rin')
     await new GitBackend(createNodeSpawn()).ensureRepo(deepStore)
     await rememberNode(bed, 'workspace', 'near', 'Near', 'n') // store at workspace level
     const stores = await bed.service.ancestorStores(deep)
-    assert.deepEqual(stores, [deepStore, join(bed.workspace, '.dsh-memory')])
+    assert.deepEqual(stores, [deepStore, join(bed.workspace, '.rin')])
     // levels between workspace and deep were never materialized
-    await assert.rejects(stat(join(bed.workspace, 'l1', '.dsh-memory')), /ENOENT/)
+    await assert.rejects(stat(join(bed.workspace, 'l1', '.rin')), /ENOENT/)
   } finally {
     await bed.cleanup()
   }
@@ -440,7 +440,7 @@ test('searches the ancestor chain and the central store', async () => {
     await rememberNode(bed, 'workspace', 'near', 'Near', 'needle in workspace')
     const found = await bed.service.searchChain(deep, 'needle')
     assert.equal(found.length, 2)
-    assert.equal(found[0]!.store, join(bed.workspace, '.dsh-memory'))
+    assert.equal(found[0]!.store, join(bed.workspace, '.rin'))
     assert.equal(found[1]!.store, bed.central)
     assert.equal(found[0]!.hits[0]!.id, 'near')
     assert.equal(found[1]!.hits[0]!.id, 'shared')
@@ -458,7 +458,7 @@ test('readChain resolves nearest store first, falling back to central', async ()
     await rememberNode(bed, 'workspace', 'dup', 'Workspace Dup', 'workspace version')
     const found = await bed.service.readChain(deep, 'dup')
     assert.ok(found)
-    assert.equal(found.store, join(bed.workspace, '.dsh-memory'))
+    assert.equal(found.store, join(bed.workspace, '.rin'))
     assert.equal(found.node.content, 'workspace version')
     const onlyCentral = await bed.service.readChain(deep, 'shared-only')
     assert.equal(onlyCentral, undefined)

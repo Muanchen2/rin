@@ -173,7 +173,7 @@ test('search without --scope walks the cwd chain, JSON keeps store grouping', as
     runCli(['remember', 'note', '-t', 'Note', '--content', 'needle in workspace'], env)
     const hits = asJson(runCli(['search', 'needle', '--json'], env)) as Array<{ store: string; hits: Array<{ id: string; matchCount: number }> }>
     assert.equal(hits.length, 1)
-    assert.equal(hits[0]!.store, join(env.cwd, '.dsh-memory'))
+    assert.equal(hits[0]!.store, join(env.cwd, '.rin'))
     assert.equal(hits[0]!.hits[0]!.id, 'note')
     // human output contains the store path and the hit
     const human = runCli(['search', 'needle'], env)
@@ -345,11 +345,11 @@ test('init and scope report the store chain', async () => {
   try {
     const init = runCli(['init'], env)
     assert.equal(init.code, 0)
-    assert.match(init.stdout, /initialized .*\.dsh-memory/)
+    assert.match(init.stdout, /initialized .*\.rin/)
     runCli(['remember', 'x', '--content', 'x'], env)
     const scope = runCli(['scope'], env)
     assert.equal(scope.code, 0)
-    assert.ok(scope.stdout.includes(join(env.cwd, '.dsh-memory')), scope.stdout)
+    assert.ok(scope.stdout.includes(join(env.cwd, '.rin')), scope.stdout)
     const jsonScope = asJson(runCli(['scope', '--json', '--central', env.central], env)) as Array<{ store: string; kind: string }>
     assert.ok(jsonScope.some(entry => entry.kind === 'workspace'))
     assert.ok(jsonScope.some(entry => entry.kind === 'central' && entry.store === env.central))
@@ -528,20 +528,20 @@ test('rin git isolates memory from the code repository (privacy guard)', async (
     assert.equal(runCli(['git', 'init'], env).code, 0)
     // simulate a memory store whose .git is lost (the risky scenario where
     // add -A would otherwise sweep the memory files into the code repo)
-    await mkdir(join(env.cwd, '.dsh-memory'), { recursive: true })
-    await writeFile(join(env.cwd, '.dsh-memory', 'secret.md'), 'private\n', 'utf8')
+    await mkdir(join(env.cwd, '.rin'), { recursive: true })
+    await writeFile(join(env.cwd, '.rin', 'secret.md'), 'private\n', 'utf8')
     await writeFile(join(env.cwd, 'code.txt'), 'public\n', 'utf8')
 
     assert.equal(runCli(['git', 'add', '-A'], env).code, 0)
     // guard auto-wrote .gitignore
     const ignore = await readFile(join(env.cwd, '.gitignore'), 'utf8')
-    assert.match(ignore, /\.dsh-memory\//)
+    assert.match(ignore, /\.rin\//)
     const tracked = runCli(['git', 'ls-files'], env).stdout
-    assert.doesNotMatch(tracked, /\.dsh-memory\//)
+    assert.doesNotMatch(tracked, /\.rin\//)
     assert.match(tracked, /code\.txt/)
 
     // even if memory gets force-added, push refuses
-    const force = runCli(['git', 'add', '-f', '.dsh-memory/secret.md'], env)
+    const force = runCli(['git', 'add', '-f', '.rin/secret.md'], env)
     assert.equal(force.code, 0, force.stderr)
     const push = runCli(['git', 'push', 'origin', 'main'], env)
     assert.equal(push.code, 1)
@@ -561,8 +561,8 @@ test('rin init initializes memory + code repo + isolation; --memory-only skips t
     assert.equal(inside.code, 0, inside.stderr)
     assert.equal(inside.stdout.trim(), 'true')
     // memory store created and isolated
-    assert.ok((await stat(join(env.cwd, '.dsh-memory'))).isDirectory())
-    assert.match(await readFile(join(env.cwd, '.gitignore'), 'utf8'), /\.dsh-memory\//)
+    assert.ok((await stat(join(env.cwd, '.rin'))).isDirectory())
+    assert.match(await readFile(join(env.cwd, '.gitignore'), 'utf8'), /\.rin\//)
   } finally {
     await env.cleanup()
   }
@@ -573,7 +573,7 @@ test('rin init --memory-only creates the store without a code repo', async () =>
   try {
     const init = runCli(['init', '--memory-only'], env)
     assert.equal(init.code, 0, init.stderr)
-    assert.ok((await stat(join(env.cwd, '.dsh-memory'))).isDirectory())
+    assert.ok((await stat(join(env.cwd, '.rin'))).isDirectory())
     const inside = runCli(['git', 'rev-parse', '--is-inside-work-tree'], env)
     assert.notEqual(inside.stdout.trim(), 'true')
   } finally {

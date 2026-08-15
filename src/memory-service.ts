@@ -17,6 +17,7 @@
  */
 
 import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { appendFile, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -38,6 +39,11 @@ export type { ChainContent, ChainStore, MergeConflict, MergeResult, SearchHit } 
 
 /** How many search hits one query returns, best match first. */
 const SEARCH_MAX_HITS = 10
+
+/** Primary store directory name, git-style (`.git` → `.rin`). */
+const STORE_DIR = '.rin'
+/** Legacy harness store directory name, still read for compatibility. */
+const LEGACY_STORE_DIR = '.dsh-memory'
 
 /**
  * Branch names are restricted to kebab-case segments joined by `/` (e.g.
@@ -228,10 +234,13 @@ async function isStaleWriteLock(lockPath: string): Promise<boolean> {
 export class MemoryService {
   private readonly git: GitBackend
   private readonly centralRootDir: string
+  /** Whether the caller explicitly configured centralRoot (disables the legacy fallback). */
+  private readonly centralRootExplicit: boolean
 
   constructor(git: GitBackend, options: { centralRoot?: string } = {}) {
     this.git = git
-    this.centralRootDir = options.centralRoot ?? join(homedir(), '.dsh', 'memory')
+    this.centralRootExplicit = options.centralRoot !== undefined
+    this.centralRootDir = options.centralRoot ?? join(homedir(), '.rin')
   }
 
   /**
@@ -251,7 +260,7 @@ export class MemoryService {
       // store dir is resolved (not initialized) before the lock; git init
       // itself runs INSIDE the lock so concurrent first-writes cannot race
       // repository creation against each other's commits.
-      const dir = this.storeDir(scope, workspace)
+      const dir = await this.pickStoreDir(scope, workspace)
       return withWriteLock(dir, async () => {
         await this.git.ensureRepo(dir)
         const relPath = nodePath(input.id)
@@ -387,16 +396,23 @@ export class MemoryService {
    * Collect the existing memory stores along `workspace`'s ancestor chain,
    * nearest first, ending at the filesystem root. Levels without a store are
    * skipped and NEVER created — chain reads must not materialize stores.
+   * Each level prefers the `.rin` store and falls back to the legacy
+   * `.dsh-memory` (harness) store.
    * @param workspace - the directory whose ancestor chain to walk.
-   * @returns absolute store directories (`<dir>/.dsh-memory`), nearest first.
+   * @returns absolute store directories (`.rin` or `.dsh-memory`), nearest first.
    */
   async ancestorStores(workspace: string): Promise<string[]> {
     const stores: string[] = []
     let dir = resolve(workspace)
     for (;;) {
-      const candidate = join(dir, '.dsh-memory')
+      const primary = join(dir, STORE_DIR)
+      const legacy = join(dir, LEGACY_STORE_DIR)
       try {
-        if ((await stat(candidate)).isDirectory()) stores.push(candidate)
+        if ((await stat(primary)).isDirectory()) {
+          stores.push(primary)
+        } else if ((await stat(legacy)).isDirectory()) {
+          stores.push(legacy)
+        }
       } catch {
         // no store at this level
       }
@@ -528,7 +544,7 @@ export class MemoryService {
    * @returns the store directory.
    */
   async ensureStore(scope: MemoryScope, workspace: string | undefined): Promise<string> {
-    const dir = this.storeDir(scope, workspace)
+    const dir = await this.pickStoreDir(scope, workspace)
     return withWriteLock(dir, async () => {
       await this.git.ensureRepo(dir)
       return dir
@@ -538,18 +554,42 @@ export class MemoryService {
   /**
    * Resolve the git store directory for a scope, creating and initializing it when absent. */
   private async resolveStore(scope: MemoryScope, workspace: string | undefined): Promise<string> {
-    const dir = this.storeDir(scope, workspace)
+    const dir = await this.pickStoreDir(scope, workspace)
     await this.git.ensureRepo(dir)
     return dir
   }
 
-  /** Resolve the git store directory for a scope. */
-  private storeDir(scope: MemoryScope, workspace: string | undefined): string {
-    if (scope === 'central') return this.centralRootDir
+  /**
+   * The store directory for a scope, WITHOUT creating it: prefers the `.rin`
+   * store, falls back to a legacy `.dsh-memory` (harness) store, and defaults
+   * to `.rin` when neither exists. Public so the CLI can report the same
+   * resolved path the service uses.
+   */
+  async storeDirOf(scope: MemoryScope, workspace: string | undefined): Promise<string> {
+    return this.pickStoreDir(scope, workspace)
+  }
+
+  /** Pick the store directory for a scope (`.rin` preferred, legacy fallback). */
+  private async pickStoreDir(scope: MemoryScope, workspace: string | undefined): Promise<string> {
+    if (scope === 'central') {
+      if (existsSync(this.centralRootDir)) return this.centralRootDir
+      // Legacy fallback only when the caller did NOT explicitly configure a
+      // central root — an explicit root (e.g. a test temp dir) must be used
+      // as-is and never silently redirect to the real ~/.dsh/memory.
+      if (!this.centralRootExplicit) {
+        const legacyCentral = join(homedir(), '.dsh', 'memory')
+        if (existsSync(legacyCentral)) return legacyCentral
+      }
+      return this.centralRootDir
+    }
     if (workspace === undefined || workspace === '') {
       throw new Error('memory: a workspace path is required for the workspace store')
     }
-    return join(workspace, '.dsh-memory')
+    const primary = join(workspace, STORE_DIR)
+    const legacy = join(workspace, LEGACY_STORE_DIR)
+    if (existsSync(primary)) return primary
+    if (existsSync(legacy)) return legacy
+    return primary
   }
 
   /** Read store-relative `*.md` node ids recursively; `.git` internals and README.md never count. */
@@ -590,7 +630,7 @@ export class MemoryService {
     const error = branchNameError(name)
     if (error !== undefined) throw new Error(error)
     return serializeWrite(async () => {
-      const dir = this.storeDir(scope, workspace)
+      const dir = await this.pickStoreDir(scope, workspace)
       return withWriteLock(dir, async () => {
         await this.git.ensureRepo(dir)
         await this.git.createBranch(dir, name)
@@ -602,7 +642,7 @@ export class MemoryService {
   /** Switch to an existing branch. */
   async checkout(scope: MemoryScope, workspace: string | undefined, name: string): Promise<{ branch: string }> {
     return serializeWrite(async () => {
-      const dir = this.storeDir(scope, workspace)
+      const dir = await this.pickStoreDir(scope, workspace)
       return withWriteLock(dir, async () => {
         await this.git.ensureRepo(dir)
         await this.git.checkoutBranch(dir, name)
@@ -642,7 +682,7 @@ export class MemoryService {
     strategy?: 'ours' | 'theirs',
   ): Promise<MergeResult> {
     return serializeWrite(async () => {
-      const dir = this.storeDir(scope, workspace)
+      const dir = await this.pickStoreDir(scope, workspace)
       return withWriteLock(dir, async () => {
         await this.git.ensureRepo(dir)
         const headBefore = await this.git.revParseHead(dir)
@@ -678,7 +718,7 @@ export class MemoryService {
    */
   async remove(scope: MemoryScope, workspace: string | undefined, id: string): Promise<void> {
     return serializeWrite(async () => {
-      const dir = this.storeDir(scope, workspace)
+      const dir = await this.pickStoreDir(scope, workspace)
       return withWriteLock(dir, async () => {
         await this.git.ensureRepo(dir)
         const relPath = nodePath(id)
@@ -703,7 +743,7 @@ export class MemoryService {
    */
   async archive(scope: MemoryScope, workspace: string | undefined, id: string): Promise<{ id: string }> {
     return serializeWrite(async () => {
-      const dir = this.storeDir(scope, workspace)
+      const dir = await this.pickStoreDir(scope, workspace)
       return withWriteLock(dir, async () => {
         await this.git.ensureRepo(dir)
         const relPath = nodePath(id)
@@ -730,7 +770,7 @@ export class MemoryService {
    */
   async unarchive(scope: MemoryScope, workspace: string | undefined, id: string): Promise<{ id: string }> {
     return serializeWrite(async () => {
-      const dir = this.storeDir(scope, workspace)
+      const dir = await this.pickStoreDir(scope, workspace)
       return withWriteLock(dir, async () => {
         await this.git.ensureRepo(dir)
         const archived = id.startsWith('archive/') ? id : `archive/${id}`

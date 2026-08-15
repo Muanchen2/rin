@@ -393,7 +393,7 @@ async function cmdRemove(ctx: CommandContext, args: readonly string[]): Promise<
 }
 
 async function cmdLog(ctx: CommandContext): Promise<void> {
-  const dir = storeDirOf(ctx)
+  const dir = await storeDirOf(ctx)
   const entries = await ctx.git.logAll(dir)
   if (entries.length === 0) {
     if (ctx.json) process.stdout.write('[]\n')
@@ -409,7 +409,7 @@ async function cmdLog(ctx: CommandContext): Promise<void> {
 async function cmdDiff(ctx: CommandContext, args: readonly string[]): Promise<void> {
   const id = args[0]
   if (id === undefined) fail(ctx.json, EXIT_USAGE, 'diff requires a node id')
-  const dir = storeDirOf(ctx)
+  const dir = await storeDirOf(ctx)
   const entries = await ctx.service.timeline(ctx.scope, workspaceOf(ctx.scope), id)
   if (entries.length === 0) fail(ctx.json, EXIT_FAILURE, `no memory "${id}"`)
   if (entries.length < 2) {
@@ -422,8 +422,8 @@ async function cmdDiff(ctx: CommandContext, args: readonly string[]): Promise<vo
 }
 
 /** The store directory for the context's scope (workspace = cwd). */
-function storeDirOf(ctx: CommandContext): string {
-  return ctx.scope === 'central' ? ctx.service.centralRoot() : join(CWD, '.dsh-memory')
+async function storeDirOf(ctx: CommandContext): Promise<string> {
+  return ctx.service.storeDirOf(ctx.scope, ctx.workspaceOf())
 }
 
 async function cmdInit(ctx: CommandContext): Promise<void> {
@@ -506,16 +506,15 @@ function agentsTemplate(): string {
  * current branch, and a gentle nudge on what to do next.
  */
 async function cmdStatus(ctx: CommandContext): Promise<void> {
+  const store = await storeDirOf(ctx)
   const ids = await ctx.service.list(ctx.scope, ctx.workspaceOf())
   const handoffs = ids.filter(id => id.startsWith('handoff/'))
   const branch = await ctx.service.currentBranch(ctx.scope, ctx.workspaceOf())
-  const log = await ctx.git.logAll(
-    ctx.scope === 'central' ? ctx.service.centralRoot() : join(CWD, '.dsh-memory'),
-  )
+  const log = await ctx.git.logAll(store)
   const recent = log.slice(0, 5).map(entry => ({ at: entry.at, message: entry.message }))
   if (ctx.json) {
     out(ctx.json, () => '', {
-      store: ctx.scope === 'central' ? ctx.service.centralRoot() : join(CWD, '.dsh-memory'),
+      store,
       memoryCount: ids.length,
       handoffs,
       branch: branch ?? null,
@@ -605,12 +604,12 @@ async function cmdGit(ctx: CommandContext, args: readonly string[]): Promise<voi
   }
   if (sub === 'push' && repoRoot !== undefined) {
     const tracked = await runGitCwd(gitBinary, ['ls-files'])
-    if (tracked !== undefined && tracked.split('\n').some(path => /(^|\/)\.dsh-memory\//.test(path))) {
+    if (tracked !== undefined && tracked.split('\n').some(path => /(^|\/)(\.rin|\.dsh-memory)\//.test(path))) {
       fail(
         ctx.json,
         EXIT_FAILURE,
-        'refusing to push: memory files (.dsh-memory/) are tracked by this code repository — ' +
-        'remove them first (rin git rm -r --cached .dsh-memory), then retry',
+        'refusing to push: memory files (.rin/ or .dsh-memory/) are tracked by this code repository — ' +
+        'remove them first (rin git rm -r --cached .rin .dsh-memory), then retry',
       )
     }
   }
@@ -645,8 +644,9 @@ async function runGitCwd(gitBinary: string, args: readonly string[]): Promise<st
 }
 
 /**
- * Make the code repository at `repoRoot` ignore `.dsh-memory/`, appending to
- * its .gitignore when the pattern is not already present (any level).
+ * Make the code repository at `repoRoot` ignore the memory stores
+ * (`.rin/` and the legacy `.dsh-memory/`), appending to its .gitignore when
+ * the pattern is not already present (any level).
  */
 async function ensureMemoryIgnored(gitBinary: string, repoRoot: string): Promise<void> {
   try {
@@ -658,11 +658,14 @@ async function ensureMemoryIgnored(gitBinary: string, repoRoot: string): Promise
       // no .gitignore yet
     }
     const lines = content.split(/\r?\n/)
-    const already = lines.some(line => line.trim() === '.dsh-memory/' || line.trim() === '.dsh-memory')
-    if (!already) {
-      const addition = `${content === '' ? '' : '\n'}.dsh-memory/\n`
-      writeFileSync(ignorePath, `${content}${addition}`, 'utf8')
+    for (const pattern of ['.rin/', '.dsh-memory/']) {
+      const bare = pattern.replace(/\/$/, '')
+      const already = lines.some(line => line.trim() === bare || line.trim() === pattern)
+      if (!already) {
+        content = `${content === '' ? '' : '\n'}${pattern}\n${content}`
+      }
     }
+    writeFileSync(ignorePath, content, 'utf8')
   } catch {
     // best-effort: the push guard still backstops tracked memory files
   }
