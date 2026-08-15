@@ -4,6 +4,9 @@
 Cursor / 其他）在项目里读写持久记忆——新会话不用重新解释背景，多个 agent 共享同一个
 记忆池。
 
+> **开源状态（2026-08）**：本仓库以 **GPL-3.0-or-later** 协议开源（见 [LICENSE](./LICENSE)）。
+> 第三方组件（内嵌 Node.js、MinGit 等）的许可证声明见 [THIRD-PARTY-NOTICES](./THIRD-PARTY-NOTICES.md)。
+
 - **跨会话记忆**：`rin remember` 一条命令沉淀项目经验，下一个会话直接 `rin list` / `rin read` / `rin search` 接上
 - **换 agent 无痛接续**：记忆在独立存储层，不绑定任何 agent 软件——这个 agent 额度用完/换个工具，开另一个 agent `rin status` + `rin read handoff/xxx` 就能无缝接手（交接单机制专为此设计）
 - **多 agent 共享**：同项目的所有 AI 用同一个记忆库，不重复劳动
@@ -54,15 +57,32 @@ exe 已实测：读写/search --json/remove/script 系列全通，script run 的
 
 ```
 Rin/
+├── LICENSE               # GPL-3.0-or-later
+├── THIRD-PARTY-NOTICES.md # 内嵌/构建依赖的许可证声明
 ├── src/            # 源码（cli、memory-service、git-backend、script-cmd、embedded-git…）
 ├── tests/          # 测试（node --test，62 用例）
 ├── scripts/        # 构建脚本（build-sea.mjs）与压测（concurrency-stress.ts）
 ├── docs/           # AGENT-GUIDE.md（接入指南，内嵌进 exe）、rin-interop-test.md（跨 agent 测试任务包）
 ├── rin-dist/       # 唯一分发物：rin.exe（126MB 单文件，自解压内嵌 MinGit）
 ├── dist/           # 构建中间产物（自动生成，勿手改）
-├── .cache/         # MinGit 缓存（build 用）
+├── .cache/         # MinGit 缓存（build 用，可放 MinGit-*-64-bit.zip）
 └── .dsh-memory/    # 本项目的 workspace 记忆库（独立 git 仓库）
 ```
+
+## 构建
+
+```sh
+npm install
+npm test                 # 单测（node --test，真实 git 冒烟）
+npm run build:sea        # 构建 rin-dist/rin.exe（SEA 单文件）
+```
+
+`build:sea` 的 git 内嵌来源，按优先级：
+1. `.cache/` 里的官方 MinGit zip（`MinGit-*-64-bit.zip`，从 Git for Windows 官网下载放入）
+2. `RIN_GIT_ROOT` 环境变量指向的 Git for Windows 安装目录
+3. PATH 上的 `git` 所在安装根（自动探测）
+
+都不满足时跳过内嵌，生成的 exe 依赖目标机 PATH 上的 git。
 
 ## 命令
 
@@ -76,12 +96,17 @@ rin <command>       # 全局安装后直接使用；开发期也可 node src/cli
 
 ## 路线
 
-1. ✅ GitBackend 解耦（spawn 构造注入，零 Cordis 依赖）
+1. ✅ GitBackend 解耦（spawn 构造注入，零框架依赖）
 2. ✅ MemoryService 存储逻辑（remember/read/list/search/timeline/branch/checkout/merge/
    archive/remove/unarchive + serializeWrite 写锁 + chain 视图）
 3. ✅ `rin` CLI：子命令解析 + 人类可读 / `--json` 双输出，scope 解析（cwd 祖先链 + central）
-4. ✅ 分发 a：`npm i -g .` 本地全局安装；⬜ 发布 npm registry（改名 rin-cli）、⬜ Node SEA 单文件
+4. ✅ 分发 a：`npm i -g .` 本地全局安装；✅ Node SEA 单文件（含内嵌 git 自解压）；⬜ 发布 npm registry（改名 rin-cli）
 5. ⬜ harness 插件保留现状，CLI 稳定后切 core 去重
 6. ⬜ 测试：CLI 端到端冒烟（已基本覆盖，可补 harness 对接用例）
+
+## License
+
+GNU General Public License v3.0 or later — see [LICENSE](./LICENSE).
+第三方组件许可见 [THIRD-PARTY-NOTICES](./THIRD-PARTY-NOTICES.md)。
 
 详见 central 记忆 `handoff/rin-standalone-cli`。

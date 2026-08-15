@@ -2,14 +2,24 @@
   "name": "rin",
   "version": "0.1.0",
   "description": "Rin memory standalone CLI: a git-like executable for cross-session project-experience memory, framework-free",
-  "private": true,
   "type": "module",
-  "license": "MIT",
+  "license": "GPL-3.0-or-later",
+  "author": "Rin project contributors",
+  "keywords": [
+    "memory",
+    "agent",
+    "cli",
+    "sea",
+    "git"
+  ],
   "bin": {
     "rin": "src/cli.ts"
   },
   "files": [
-    "src"
+    "src",
+    "assets",
+    "docs",
+    "scripts"
   ],
   "engines": {
     "node": ">=24"
@@ -24,6 +34,7 @@
     "@types/node": "^24.0.0",
     "esbuild": "^0.28.2",
     "postject": "^1.0.0-alpha.6",
+    "rcedit": "^5.0.2",
     "typescript": "^5.8.0"
   },
   "allowScripts": {

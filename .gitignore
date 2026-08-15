@@ -5,3 +5,10 @@ rin-dist/
 *.tsbuildinfo
 .dsh-memory/
 rin.exe
+
+# OS / editor cruft
+.DS_Store
+Thumbs.db
+*.log
+.idea/
+.vscode/
