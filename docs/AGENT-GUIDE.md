@@ -1,6 +1,6 @@
 # Rin — Agent 记忆系统接入指南
 
-**Rin 是给 agent 的跨会话记忆系统**，不是代码版本控制工具。它的核心价值是：你在项目里
+**Rin 是给 AI Agent 的记忆系统**，不是代码版本控制工具。它的核心价值是：你在项目里
 沉淀的经验（`rin remember`），下一个会话、其他 agent 都能直接读到——不用重新解释背景、
 不用重复踩坑。**记忆不绑定任何 agent 软件**：这个 agent 额度用完或想换工具，开另一个
 agent 读 `rin status` + `rin read handoff/xxx` 就能无缝接续。任何 agent（Claude Code /

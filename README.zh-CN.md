@@ -4,7 +4,7 @@
 
 # Rin
 
-**给 agent 的跨会话记忆系统。** 一个 126MB 的单文件 `rin.exe`，让任何 AI ——
+**给 AI Agent 的记忆系统。** 一个 126MB 的单文件 `rin.exe`，让任何 AI ——
 Claude Code、Cursor 或任何其他工具 —— 都能在项目里读写持久记忆。
 新会话不用重新解释背景，直接从上次离开的地方继续。
 
@@ -27,7 +27,7 @@ Claude Code、Cursor 或任何其他工具 —— 都能在项目里读写持久
 
 | | |
 |---|---|
-| 🧠 **跨会话记忆** | `rin remember` 一条命令沉淀项目经验，下个会话直接 `rin list` / `rin read` / `rin search` 接上，不用重新解释背景。 |
+| 🧠 **持久记忆** | `rin remember` 一条命令沉淀项目经验，下个会话直接 `rin list` / `rin read` / `rin search` 接上，不用重新解释背景。 |
 | 🔄 **换 agent 无痛接续** | 记忆在独立存储层，不绑定任何 agent 软件。额度用完或换工具？新 agent 跑 `rin status` + `rin read handoff/xxx` 就能无缝接手（交接单机制专为此设计）。 |
 | 🤝 **多 agent 共享** | 同项目的所有 AI 用同一个记忆池，不重复劳动。 |
 | 🔒 **隐私隔离** | 记忆库与代码仓库强制隔离，推代码到 GitHub 也不会带出记忆。 |

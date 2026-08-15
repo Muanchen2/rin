@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: GPL-3.0-or-later
 /**
- * `rin` — standalone memory CLI, like git for cross-session project experience.
+ * `rin` — memory system for AI agents, like git for agent project experience.
  *
  * Output contract: success prints data to stdout and exits 0; failure prints
  * an error to stderr and exits non-zero. `--json` switches to pure structured

@@ -4,7 +4,7 @@
 
 # Rin
 
-**Cross-session memory for AI agents.** A single 126 MB `rin.exe` that lets any AI —
+**Memory system for AI agents.** A single 126 MB `rin.exe` that lets any AI —
 Claude Code, Cursor, or anything else — read and write persistent project memory.
 New sessions pick up where the last one left off, no re-explaining required.
 
@@ -27,7 +27,7 @@ New sessions pick up where the last one left off, no re-explaining required.
 
 | | |
 |---|---|
-| 🧠 **Cross-session memory** | `rin remember` captures project experience; the next session just runs `rin list` / `rin read` / `rin search` and continues right where you stopped. |
+| 🧠 **Persistent memory** | `rin remember` captures project experience; the next session just runs `rin list` / `rin read` / `rin search` and continues right where you stopped. |
 | 🔄 **Switch agents painlessly** | Memory lives in a storage layer independent of any agent software. Run out of quota or switch tools? A new agent runs `rin status` + `rin read handoff/xxx` and picks up seamlessly (the handoff memo mechanism exists exactly for this). |
 | 🤝 **Multi-agent sharing** | Every AI in a project shares one memory pool — no duplicated work. |
 | 🔒 **Privacy isolation** | The memory store is forcibly separated from your code repo. Pushing code to GitHub never leaks memory. |
