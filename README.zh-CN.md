@@ -39,16 +39,28 @@ harness 集成保留为"智能前端"，本仓库是存储核心的独立实现�
 
 ## 🚀 快速开始
 
-### 方式 A — 下载单文件 exe（零安装）
+### 推荐用法 — 把 exe 路径直接交给 AI agent
+
+Rin 是给 agent 用的，不是给人敲命令的。**把 `rin.exe` 的路径复制进 agent 的提示词**
+（Claude Code、Cursor 或任何能执行命令的 agent），agent 自己会读 exe 的内容：
+
+> 你的记忆工具在 `D:\path\to\rin.exe`。用它跨会话保存和读取项目记忆：
+> 先运行 `rin.exe guide` 学习命令，然后用 `rin.exe remember <id> -t <标题> --content <内容>`
+> 保存学到的经验，以后的会话用 `rin.exe list` / `rin.exe read <id>` 接续。
+
+agent 会先跑 `rin.exe guide`（内嵌手册）自学上手，然后自己用
+`rin remember` / `rin list` / `rin read` / `rin search` —— 不需要手动配置，
+新会话也不用重新交代背景。
+
+> **小贴士：** 把 `rin.exe` 放到固定位置（如 `C:\Tools\rin.exe`），
+> 然后在 agent 的项目指令（`AGENTS.md`）里引用这个固定路径，
+> 这样每个 agent 会话都用同一个记忆池。
+
+### 方式 A — 下载单文件 exe
 
 1. 从 [最新 Release](https://github.com/Muanchen2/rin/releases) 下载 **`rin.exe`**。
-2. 直接运行：
-   ```sh
-   rin.exe --version
-   rin.exe guide          # 内嵌 agent 手册
-   rin.exe remember project/lesson -t "标题" --content "学到的经验"
-   rin.exe list           # 下个会话：从这里继续
-   ```
+2. 放到固定位置，把路径交给 agent（见上方）。想自己验证：
+   `rin.exe --version` → `rin.exe guide`。
 
 ### 方式 B — 源码构建（Node ≥ 24）
 

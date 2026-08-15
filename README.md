@@ -40,16 +40,31 @@ front-end, this repo is the independent storage core.
 
 ## 🚀 Quick start
 
-### Option A — download the single-file exe (no installs)
+### The intended way — hand the exe to your AI agent
+
+Rin is built for agents, not for humans typing commands. **Copy the exe path
+into your agent's prompt** (Claude Code, Cursor, or any agent that can run
+commands), and the agent reads the exe itself:
+
+> Your memory tool is at `D:\path\to\rin.exe`. Use it to save and read
+> project memory across sessions: run `rin.exe guide` first to learn the
+> commands, then `rin.exe remember <id> -t <title> --content <text>` to save
+> what we learn, and `rin.exe list` / `rin.exe read <id>` in future sessions
+> to pick up where we left off.
+
+The agent will run `rin.exe guide` (the embedded handbook) to self-onboard,
+then use `rin remember` / `rin list` / `rin read` / `rin search` on its own —
+no manual setup, no new-session briefing needed.
+
+> **Pro tip:** drop `rin.exe` somewhere stable (e.g. `C:\Tools\rin.exe`) and
+> reference that fixed path from your agent's project instructions
+> (`AGENTS.md`), so every agent session uses the same memory pool.
+
+### Option A — download the single-file exe
 
 1. Grab **`rin.exe`** from the [latest release](https://github.com/Muanchen2/rin/releases).
-2. Run it:
-   ```sh
-   rin.exe --version
-   rin.exe guide          # embedded agent handbook
-   rin.exe remember project/lesson -t "Title" --content "What I learned"
-   rin.exe list           # next session: pick up where you left off
-   ```
+2. Put it somewhere stable and hand that path to your agent (see above).
+   To sanity-check it yourself: `rin.exe --version` → `rin.exe guide`.
 
 ### Option B — from source (Node ≥ 24)
 
