@@ -252,6 +252,10 @@ async function cmdRemember(ctx: CommandContext, args: readonly string[]): Promis
     content = await readStdin()
   }
   if (content.trim() === '') fail(ctx.json, EXIT_USAGE, 'remember content must not be empty')
+  // Agent-friendliness: agents often copy a template containing a literal
+  // backslash-n (e.g. `目标: …\n进度: …`) into --content; turn those into
+  // real newlines so handoffs and structured notes stay readable.
+  content = content.replace(/\\n/g, '\n')
   const result = await ctx.service.remember(ctx.scope, workspaceOf(ctx.scope), {
     id,
     title,
@@ -484,7 +488,8 @@ function agentsTemplate(): string {
 
 - 项目进展、决策、结论、坑：\`rin remember <id> -t <标题> --content <内容>\`
   （id 用 kebab-case + / 分层，如 \`bugfix/xxx\`、\`design/xxx\`；中文放标题内容）
-- 任务没做完：写交接单 \`rin remember handoff/<任务> -t <标题> --content "目标: …\\n进度: …\\n下一步: …\\n遗留坑: …"\`
+- 任务没做完：写交接单 \`rin remember handoff/<任务> -t <标题> --content "目标: …" --content 多行用真实换行（或直接写多行文本）\`
+  交接单内容结构：目标 / 进度 / 下一步 / 遗留坑 / 相关文件，每项一行
 - 测试/工具脚本：\`rin script add <路径> -d 用途\` 登记，多会话复用
 
 ## 代码版本控制（附带能力）

@@ -492,6 +492,18 @@ test('rin git passes args through to the available git', async () => {
   }
 })
 
+test('remember turns literal \\n in content into real newlines', async () => {
+  const env = await makeEnv()
+  try {
+    const saved = runCli(['remember', 'handoff/demo', '-t', 'Demo', '--content', '目标: a\\n进度: b\\n下一步: c'], env)
+    assert.equal(saved.code, 0, saved.stderr)
+    const read = asJson(runCli(['read', 'handoff/demo', '--json'], env)) as { node: { content: string } }
+    assert.equal(read.node.content, '目标: a\n进度: b\n下一步: c')
+  } finally {
+    await env.cleanup()
+  }
+})
+
 test('rin status shows the project memory overview and handoffs', async () => {
   const env = await makeEnv()
   try {
