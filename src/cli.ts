@@ -525,7 +525,17 @@ function agentsTemplate(): string {
 async function cmdStatus(ctx: CommandContext): Promise<void> {
   const store = await storeDirOf(ctx)
   const ids = await ctx.service.list(ctx.scope, ctx.workspaceOf())
-  const handoffs = ids.filter(id => id.startsWith('handoff/'))
+  const handoffIds = ids.filter(id => id.startsWith('handoff/'))
+  // Completed handoffs (title contains "已完成") are explicit state, not
+  // pickup candidates — the same rule the harness memory-context applies.
+  const handoffs: string[] = []
+  const completedHandoffs: string[] = []
+  for (const id of handoffIds) {
+    const found = await ctx.service.read(ctx.scope, ctx.workspaceOf(), id)
+    if (found === undefined) continue
+    if (found.node.title.includes('已完成')) completedHandoffs.push(id)
+    else handoffs.push(id)
+  }
   const branch = await ctx.service.currentBranch(ctx.scope, ctx.workspaceOf())
   const log = await ctx.git.logAll(store)
   const recent = log.slice(0, 5).map(entry => ({ at: entry.at, message: entry.message }))
@@ -534,13 +544,14 @@ async function cmdStatus(ctx: CommandContext): Promise<void> {
       store,
       memoryCount: ids.length,
       handoffs,
+      completedHandoffs,
       branch: branch ?? null,
       recent,
     })
     return
   }
   process.stdout.write(`rin status — ${CWD}\n`)
-  process.stdout.write(`记忆: ${ids.length} 条${handoffs.length > 0 ? `（含 ${handoffs.length} 条交接单）` : ''}\n`)
+  process.stdout.write(`记忆: ${ids.length} 条${handoffIds.length > 0 ? `（含 ${handoffIds.length} 条交接单）` : ''}\n`)
   if (branch !== undefined) process.stdout.write(`分支: ${branch}\n`)
   if (recent.length > 0) {
     process.stdout.write('最近动态:\n')
@@ -552,6 +563,9 @@ async function cmdStatus(ctx: CommandContext): Promise<void> {
   if (handoffs.length > 0) {
     process.stdout.write('交接单（建议先衔接）:\n')
     for (const id of handoffs) process.stdout.write(`  ${id}\n`)
+  }
+  if (completedHandoffs.length > 0) {
+    process.stdout.write(`已完成交接单 ${completedHandoffs.length} 条（不列入衔接建议，可 rin list archive/ 找回归档）\n`)
   }
   process.stdout.write('建议: 新会话先 `rin read <交接单>` 衔接，或 `rin list` 浏览全部记忆\n')
 }
