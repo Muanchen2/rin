@@ -548,30 +548,21 @@ async function cmdInit(ctx: CommandContext): Promise<void> {
   process.stdout.write('      or run `rin status` to see the project memory overview\n')
 }
 
-/** The AGENTS.md convention template (auto-loaded by agent software). */
+/** The AGENTS.md convention template (auto-loaded by agent software).
+ * Deliberately a minimal index: two hard rules + where details live. */
 function agentsTemplate(): string {
-  return `# 项目约定 — 记忆系统
+  return `# 项目约定 — rin 记忆系统
 
-本项目使用 **rin** 记忆系统（跨会话项目经验，供所有 agent 共享）。
+本项目使用 **rin**（跨会话、跨 agent 的记忆系统）。两条硬规则：
 
-## 会话开始
+1. **经验进 memory**：进展、决策、结论、坑都 \`rin remember <id> -t <标题> --content <内容>\` 沉淀；
+   写入前先 \`rin search <关键词>\` 查重，同主题用相同 id 更新，不要散成多条。
+2. **脚本值得留必须登记**：临时脚本放 \`.tmp/\`（随时可删）；值得长期保留就
+   \`rin script add <路径>\` 登记进 \`.rin-scripts/\`——登记即升格，不登记即临时。
 
-1. 运行 \`rin status\` 查看项目记忆总览与未完成交接单
-2. 有交接单时先 \`rin read handoff/<任务>\` 衔接
-3. 相关经验用 \`rin search <关键词>\` 查找
+会话开始先跑 \`rin status\`；有交接单先 \`rin read handoff/<任务>\` 衔接。
 
-## 会话过程
-
-- 项目进展、决策、结论、坑：\`rin remember <id> -t <标题> --content <内容>\`
-  （id 用 kebab-case + / 分层，如 \`bugfix/xxx\`、\`design/xxx\`；中文放标题内容）
-- 任务没做完：写交接单 \`rin remember handoff/<任务> -t <标题> --content "目标: …" --content 多行用真实换行（或直接写多行文本）\`
-  交接单内容结构：目标 / 进度 / 下一步 / 遗留坑 / 相关文件，每项一行
-- 测试/工具脚本：\`rin script add <路径> -d 用途\` 登记，多会话复用
-
-## 代码版本控制（附带能力）
-
-\`rin git ...\` 可用（如 \`rin git add/commit\`）；记忆与代码仓库已强制隔离，
-推代码不会带出记忆。
+详情跑 \`rin guide\`。
 `
 }
 
