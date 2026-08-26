@@ -527,43 +527,69 @@ async function cmdInit(ctx: CommandContext): Promise<void> {
   // Claude Code / Cursor / Copilot etc. every session) so agents get the rin
   // memory workflow at the architecture level — the closest thing to the
   // harness front-end for standalone agent software.
+  let agentsMode: 'created' | 'appended' | 'present' | undefined
   if (ctx.scope !== 'central') {
     const agentsFile = join(CWD, 'AGENTS.md')
     try {
       if (!existsSync(agentsFile)) {
         writeFileSync(agentsFile, agentsTemplate(), 'utf8')
+        agentsMode = 'created'
+      } else {
+        const existing = readFileSync(agentsFile, 'utf8')
+        if (!existing.includes(RIN_BEGIN)) {
+          // Pre-existing convention file: append the rin section instead of
+          // skipping, so adopting rin never requires hand-editing.
+          const base = existing.endsWith('\n') ? existing : `${existing}\n`
+          writeFileSync(agentsFile, `${base}\n${agentsTemplate(true)}`, 'utf8')
+          agentsMode = 'appended'
+        } else {
+          agentsMode = 'present'
+        }
       }
     } catch {
       // best-effort; the guide + status nudges still work without it
     }
   }
   if (ctx.json) {
-    out(ctx.json, () => '', { store: dir, codeRepo, agents: join(CWD, 'AGENTS.md') })
+    out(ctx.json, () => '', { store: dir, codeRepo, agents: join(CWD, 'AGENTS.md'), agentsMode: agentsMode ?? null })
     return
   }
   process.stdout.write(`initialized memory store: ${dir}\n`)
   if (codeRepo !== undefined) process.stdout.write(`initialized code repo: ${codeRepo}\n`)
-  process.stdout.write(`agents convention: ${join(CWD, 'AGENTS.md')}\n`)
+  const agentsNote = agentsMode === 'appended' ? ' (appended the rin section)' : agentsMode === 'present' ? ' (already configured)' : ''
+  process.stdout.write(`agents convention: ${join(CWD, 'AGENTS.md')}${agentsNote}\n`)
   process.stdout.write('next: record the first memory with `rin remember <id> -t <标题> --content <内容>`\n')
   process.stdout.write('      or run `rin status` to see the project memory overview\n')
 }
 
+/** Marker pair wrapping the rin section inside an AGENTS.md, so `rin init`
+ * can detect an earlier configuration and never append twice. */
+const RIN_BEGIN = '<!-- rin:begin -->'
+const RIN_END = '<!-- rin:end -->'
+
 /** The AGENTS.md convention template (auto-loaded by agent software).
- * Deliberately a minimal index: two hard rules + where details live. */
-function agentsTemplate(): string {
-  return `# 项目约定 — rin 记忆系统
-
-本项目使用 **rin**（跨会话、跨 agent 的记忆系统）。两条硬规则：
-
-1. **经验进 memory**：进展、决策、结论、坑都 \`rin remember <id> -t <标题> --content <内容>\` 沉淀；
-   写入前先 \`rin search <关键词>\` 查重，同主题用相同 id 更新，不要散成多条。
-2. **脚本值得留必须登记**：临时脚本放 \`.tmp/\`（随时可删）；值得长期保留就
-   \`rin script add <路径>\` 登记进 \`.rin-scripts/\`——登记即升格，不登记即临时。
-
-会话开始先跑 \`rin status\`；有交接单先 \`rin read handoff/<任务>\` 衔接。
-
-详情跑 \`rin guide\`。
-`
+ * Deliberately a minimal index: two hard rules + where details live. Wrapped
+ * in marker comments; `appendix` demotes the heading for the appended-to-an-
+ * existing-file form. */
+function agentsTemplate(appendix = false): string {
+  const heading = appendix ? '##' : '#'
+  return [
+    RIN_BEGIN,
+    `${heading} 项目约定 — rin 记忆系统`,
+    '',
+    '本项目使用 **rin**（跨会话、跨 agent 的记忆系统）。两条硬规则：',
+    '',
+    '1. **经验进 memory**：进展、决策、结论、坑都 `rin remember <id> -t <标题> --content <内容>` 沉淀；',
+    '   写入前先 `rin search <关键词>` 查重，同主题用相同 id 更新，不要散成多条。',
+    '2. **脚本值得留必须登记**：临时脚本放 `.tmp/`（随时可删）；值得长期保留就',
+    '   `rin script add <路径>` 登记进 `.rin-scripts/`——登记即升格，不登记即临时。',
+    '',
+    '会话开始先跑 `rin status`；有交接单先 `rin read handoff/<任务>` 衔接。',
+    '',
+    '详情跑 `rin guide`。',
+    RIN_END,
+    '',
+  ].join('\n')
 }
 
 /**

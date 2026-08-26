@@ -855,11 +855,27 @@ test('rin init writes an AGENTS.md convention file for agent software', async ()
     assert.match(agents, /rin/)
     assert.match(agents, /rin status/)
     assert.match(agents, /rin remember/)
+    assert.match(agents, /<!-- rin:begin -->/)
     // idempotent: a second init does not overwrite it
     const before = await readFile(join(env.cwd, 'AGENTS.md'), 'utf8')
     runCli(['init'], env)
     const after = await readFile(join(env.cwd, 'AGENTS.md'), 'utf8')
     assert.equal(after, before)
+
+    // a pre-existing AGENTS.md without the markers gets the rin section
+    // appended; the original content is preserved verbatim
+    const custom = '# My Project\n\nCustom conventions here.\n'
+    await writeFile(join(env.cwd, 'AGENTS.md'), custom, 'utf8')
+    const reinit = runCli(['init'], env)
+    assert.equal(reinit.code, 0, reinit.stderr)
+    assert.match(reinit.stdout, /appended the rin section/)
+    const merged = await readFile(join(env.cwd, 'AGENTS.md'), 'utf8')
+    assert.ok(merged.startsWith(custom), 'original content must come first untouched')
+    assert.match(merged, /## 项目约定 — rin 记忆系统/)
+    // once the markers are present, further inits change nothing
+    runCli(['init'], env)
+    const stable = await readFile(join(env.cwd, 'AGENTS.md'), 'utf8')
+    assert.equal(stable, merged)
   } finally {
     await env.cleanup()
   }
