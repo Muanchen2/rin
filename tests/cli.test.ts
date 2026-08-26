@@ -725,6 +725,45 @@ test('rin status shows the project memory overview and handoffs', async () => {
   }
 })
 
+test('rin status reports the script library and loose .tmp scripts, silent when empty', async () => {
+  const env = await makeEnv()
+  try {
+    // empty project: both sections stay silent
+    const quiet = runCli(['status'], env)
+    assert.doesNotMatch(quiet.stdout, /脚本:|临时区:/)
+    const quietJson = asJson(runCli(['status', '--json'], env)) as { scripts: { total: number }; tempScripts: string[] }
+    assert.equal(quietJson.scripts.total, 0)
+    assert.deepEqual(quietJson.tempScripts, [])
+
+    // register one healthy script, leave a loose twin + an unregistered stray
+    await mkdir(join(env.cwd, '.tmp'), { recursive: true })
+    await writeFile(join(env.cwd, '.tmp', 'kept.mjs'), ['// 目的: 已登记的脚本', 'console.log(1)'].join('\n'), 'utf8')
+    runCli(['script', 'add', '.tmp/kept.mjs'], env)
+    // a registered .tmp file no longer counts as loose
+    await writeFile(join(env.cwd, '.tmp', 'loose.py'), '# 目的: 未登记\nprint(1)\n', 'utf8')
+    await writeFile(join(env.cwd, '.tmp', 'notes.txt'), 'not a script\n', 'utf8')
+
+    const status = runCli(['status'], env)
+    assert.match(status.stdout, /脚本: 登记 1 个（1 个从未 verify）/)
+    assert.match(status.stdout, /临时区: 1 个未登记脚本/)
+    assert.match(status.stdout, /\.tmp\/loose\.py/)
+    assert.doesNotMatch(status.stdout, /\.tmp\/kept\.mjs/)
+    assert.doesNotMatch(status.stdout, /notes\.txt/)
+
+    // verify heals the never-verified count; dirt shows up too
+    runCli(['script', 'verify', 'kept'], env)
+    await writeFile(join(env.cwd, '.rin-scripts', 'kept.mjs'), ['// 目的: 已登记但被手改', 'console.log(2)'].join('\n'), 'utf8')
+    const dirtyStatus = runCli(['status'], env)
+    assert.match(dirtyStatus.stdout, /脚本: 登记 1 个（1 个库内脏改）/)
+    const json = asJson(runCli(['status', '--json'], env)) as { scripts: { total: number; dirty: number; neverVerified: number } }
+    assert.equal(json.scripts.total, 1)
+    assert.equal(json.scripts.dirty, 1)
+    assert.equal(json.scripts.neverVerified, 0)
+  } finally {
+    await env.cleanup()
+  }
+})
+
 test('rin git isolates memory from the code repository (privacy guard)', async () => {
   const env = await makeEnv()
   try {

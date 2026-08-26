@@ -313,6 +313,9 @@ export class ScriptStore {
    * missing).
    */
   async dirtyFiles(): Promise<string[]> {
+    // Read-only survey: a missing repository simply has no dirt. Never
+    // mkdir here — spawning git with a nonexistent cwd fails outright.
+    if (!(await stat(this.repoDir).then(info => info.isDirectory()).catch(() => false))) return []
     const hasCommits = await this.git.hasCommits(this.repoDir)
     const tracked = new Set(
       hasCommits

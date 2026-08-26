@@ -14,6 +14,7 @@
 
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync, writeSync } from 'node:fs'
+import { readdir, stat } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
@@ -21,6 +22,8 @@ import { GitBackend, resolveGitBinary } from './git-backend.ts'
 import { MemoryService, appendRelatedIds, parseRelatedIds, similarIds, variantIds } from './memory-service.ts'
 import { createNodeSpawn } from './node-spawn.ts'
 import { cmdScript } from './script-cmd.ts'
+import { SCRIPTS_DIR, SCRIPT_EXTENSIONS, ScriptStore } from './script-store.ts'
+import type { ScriptEntry } from './script-store.ts'
 import type { CommandContext } from './cli-types.ts'
 import type { ChainStore, MemoryScope, MergeResult, RelatedNode, RememberHints, SearchHit } from './types.ts'
 
@@ -576,7 +579,9 @@ function agentsTemplate(): string {
  * `rin status` — the project memory overview, the "git status" of memories.
  * This is the entry point that keeps agents inside the memory workflow even
  * without a harness front-end: memory count, recent activity, open handoffs,
- * current branch, and a gentle nudge on what to do next.
+ * current branch, a script-library health digest, loose temp scripts, and a
+ * gentle nudge on what to do next. The two script sections stay silent when
+ * there is nothing to report.
  */
 async function cmdStatus(ctx: CommandContext): Promise<void> {
   const store = await storeDirOf(ctx)
@@ -595,6 +600,16 @@ async function cmdStatus(ctx: CommandContext): Promise<void> {
   const branch = await ctx.service.currentBranch(ctx.scope, ctx.workspaceOf())
   const log = await ctx.git.logAll(store)
   const recent = log.slice(0, 5).map(entry => ({ at: entry.at, message: entry.message }))
+  // 开工体检 · 脚本节：登记数、库内脏改、从未 verify —— 拉取模型，每次如实报全量。
+  const scriptStore = new ScriptStore(ctx.git, join(CWD, SCRIPTS_DIR))
+  const { entries: scriptEntries, problems: scriptProblems } = await scriptStore.health()
+  const dirtyScripts = scriptProblems.filter(problem => problem.issue.includes('未提交改动')).length
+  let neverVerified = 0
+  for (const entry of scriptEntries) {
+    if ((await scriptStore.verifies(entry.id, 1)).length === 0) neverVerified += 1
+  }
+  // 开工体检 · 临时区节：.tmp 下散落的脚本文件（不在库内的）点名。
+  const tempScripts = await looseTempScripts(CWD, scriptEntries)
   if (ctx.json) {
     out(ctx.json, () => '', {
       store,
@@ -603,6 +618,13 @@ async function cmdStatus(ctx: CommandContext): Promise<void> {
       completedHandoffs,
       branch: branch ?? null,
       recent,
+      scripts: {
+        total: scriptEntries.length,
+        dirty: dirtyScripts,
+        neverVerified,
+        problems: scriptProblems,
+      },
+      tempScripts,
     })
     return
   }
@@ -623,7 +645,45 @@ async function cmdStatus(ctx: CommandContext): Promise<void> {
   if (completedHandoffs.length > 0) {
     process.stdout.write(`已完成交接单 ${completedHandoffs.length} 条（不列入衔接建议，可 rin list archive/ 找回归档）\n`)
   }
+  if (scriptEntries.length > 0) {
+    const parts: string[] = []
+    if (dirtyScripts > 0) parts.push(`${dirtyScripts} 个库内脏改`)
+    if (neverVerified > 0) parts.push(`${neverVerified} 个从未 verify`)
+    process.stdout.write(`脚本: 登记 ${scriptEntries.length} 个${parts.length > 0 ? `（${parts.join(' / ')}）` : ''}\n`)
+    for (const problem of scriptProblems) process.stdout.write(`  ${problem.id}: ${problem.issue}\n`)
+  }
+  if (tempScripts.length > 0) {
+    process.stdout.write(`临时区: ${tempScripts.length} 个未登记脚本\n`)
+    for (const name of tempScripts) process.stdout.write(`  ${name}\n`)
+  }
   process.stdout.write('建议: 新会话先 `rin read <交接单>` 衔接，或 `rin list` 浏览全部记忆\n')
+}
+
+/**
+ * Script-extension files sitting directly in `<workspace>/.tmp` that have no
+ * library copy under the same id + extension — the "promote or delete"
+ * candidates for the status report.
+ */
+async function looseTempScripts(workspace: string, entries: readonly ScriptEntry[]): Promise<string[]> {
+  const tmpDir = join(workspace, '.tmp')
+  let names: string[]
+  try {
+    names = await readdir(tmpDir)
+  } catch {
+    return []
+  }
+  const known = new Set(entries.map(entry => `${entry.id}${entry.ext}`))
+  const loose: string[] = []
+  for (const name of names.sort()) {
+    if (!(await stat(join(tmpDir, name)).then(info => info.isFile()).catch(() => false))) continue
+    const dot = name.lastIndexOf('.')
+    const ext = dot < 0 ? '' : name.slice(dot).toLowerCase()
+    if (!(SCRIPT_EXTENSIONS as readonly string[]).includes(ext)) continue
+    // dot >= 0 here: the extension whitelist already rejected extension-less files
+    if (known.has(name)) continue
+    loose.push(`.tmp/${name}`)
+  }
+  return loose
 }
 
 /** Run git in cwd with inherited stdio; returns the exit code. */
