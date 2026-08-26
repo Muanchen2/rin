@@ -62,6 +62,13 @@ function isManagedName(name: string): boolean {
   return false
 }
 
+/** Normalize CRLF/CR to LF (undefined-safe), for byte-stable comparisons and storage. */
+function normalize(content: string | undefined): string | undefined {
+  return content?.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+}
+
+const normalizeEol = (content: string): string => normalize(content) ?? content
+
 /**
  * A script's self-description, parsed from its comment header.
  * `覆盖` is optional by convention; the other three are expected (only
@@ -214,7 +221,9 @@ export class ScriptStore {
     const existed = await this.has(id)
     return serializeWrite(async () => withWriteLock(this.repoDir, async () => {
       await this.git.ensureRepo(this.repoDir)
-      await writeFile(this.fileOf(id, ext), content, 'utf8')
+      // Store the canonical LF form: autocrlf-configured git normalizes blobs
+      // on commit anyway, and byte-stable libraries keep dirty detection honest.
+      await writeFile(this.fileOf(id, ext), normalizeEol(content), 'utf8')
       await this.git.commit(this.repoDir, existed ? `script: update ${id}` : `script: add ${id}`)
       return existed ? 'update' : 'add'
     }))
@@ -328,7 +337,9 @@ export class ScriptStore {
     for (const [name, file] of onDisk) {
       const headContent = tracked.has(name) ? await this.git.readFile(this.repoDir, name) : undefined
       const workContent = await readFile(file, 'utf8').catch(() => undefined)
-      if (workContent !== headContent) dirty.add(name)
+      // Compare EOL-normalized: an autocrlf checkout smudges LF blobs to CRLF,
+      // which is git-clean noise, not semantic dirt.
+      if (normalize(workContent) !== normalize(headContent)) dirty.add(name)
     }
     for (const name of tracked) {
       if (!onDisk.has(name)) dirty.add(name)

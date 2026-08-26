@@ -15,7 +15,7 @@ Claude Code、Cursor 或任何其他工具 —— 都能在项目里读写持久
 ![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)
 ![Version](https://img.shields.io/badge/version-v0.1-green.svg)
 ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey.svg)
-![Tests](https://img.shields.io/badge/tests-70%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-89%20passing-brightgreen.svg)
 
 **零依赖单文件** · **git 存储** · **与 agent 软件无关**
 
@@ -32,10 +32,12 @@ Claude Code、Cursor 或任何其他工具 —— 都能在项目里读写持久
 | 🤝 **多 agent 共享** | 同项目的所有 AI 用同一个记忆池，不重复劳动。 |
 | 🔒 **隐私隔离** | 记忆库与代码仓库强制隔离，推代码到 GitHub 也不会带出记忆。 |
 | 📦 **零依赖** | 单文件自带 Node 运行时与 git，拷走即用；新会话 AI 跑 `rin guide` 自学习。 |
+| 🧰 **脚本库** | 测试/工具脚本有独立 git 仓库（`<项目>/.rin-scripts/`）：登记即升格出临时区，`run` 用库内副本零写入执行，`verify` 留下可审计的 `{时间, 退出码, HEAD}` 痕迹。 |
 | 🪓 **内置代码管理** | 附带完整 git（`rin git ...`），需要时也能管代码版本。 |
 
-存储格式与路径约定和 harness 里的 memory 集成完全共享（`<cwd>/.dsh-memory` + `~/.dsh/memory`），
-harness 集成保留为"智能前端"，本仓库是存储核心的独立实现。
+记忆节点存储格式与 harness 的 memory 集成保持兼容（仍可读旧的 `.dsh-memory` 库）。
+Rin v2 把每个项目的库定为 `<项目>/.rin`——规范假设单层；祖先链读取只是只读便利，
+central 全局库是显式逃生舱。
 
 ## 🚀 快速开始
 
@@ -74,15 +76,15 @@ rin <command>            # 或：node src/cli.ts <command>
 
 | 命令 | 用途 |
 |---|---|
-| `rin remember <id> -t <标题> --content <内容>` | 保存记忆节点 |
-| `rin read <id>` / `rin list` / `rin search <关键词>` | 读取记忆（支持 `--json`） |
+| `rin remember <id> -t <标题> --content <内容> [--related id1,id2]` | 保存记忆节点，可连记忆之网关联边 |
+| `rin read <id>` / `rin list` / `rin search <关键词>` | 读取记忆（`read` 渲染「关联」小节；支持 `--json`） |
 | `rin timeline <id>` / `rin log` | 单节点历史 / 整个存储的日志 |
 | `rin diff <id> <revA> <revB>` / `rin revert <id> --to <rev>` | 查看 / 回滚修订 |
 | `rin branch` / `rin checkout` / `rin merge` / `rin archive` / `rin remove` | 存储管理 |
 | `rin init` | 一步初始化记忆 + 代码仓库 + 隐私隔离 + `AGENTS.md` |
-| `rin status` | 记忆总览（新 agent 自助上手） |
+| `rin status` | 开工体检：记忆总览、未完成交接单、脚本库健康、临时区点名 |
 | `rin git ...` | 透传到内嵌 git，管理代码版本 |
-| `rin script add/list/show/run/rm/refresh` | 把测试/工具脚本登记为记忆节点 |
+| `rin script add/list/show/run/verify/rm/refresh` | 项目脚本库（`.rin-scripts/`）：登记即升格；`run` 零写入；`verify` 留痕 |
 | `rin guide` / `rin help` / `rin --version` | 手册 / 用法 / 版本 |
 
 输出契约：成功 → 数据走 stdout、exit 0；失败 → 错误走 stderr、非零 exit（`--json`
@@ -94,8 +96,8 @@ rin <command>            # 或：node src/cli.ts <command>
 Rin/
 ├── LICENSE                 # GPL-3.0-or-later
 ├── THIRD-PARTY-NOTICES.md  # 内嵌/构建依赖的许可证声明
-├── src/                    # 源码（cli、memory-service、git-backend…）
-├── tests/                  # node --test 测试套件（70 通过）
+├── src/                    # 源码（cli、memory-service、script-store、git-backend…）
+├── tests/                  # node --test 测试套件（89 通过）
 ├── scripts/                # 构建脚本 + 并发压测
 ├── docs/                   # AGENT-GUIDE.md（内嵌进 exe）+ 互操作测试任务包
 ├── rin-dist/               # 唯一分发物：rin.exe（126MB 单文件）
@@ -121,9 +123,10 @@ npm run build:sea     # 构建 rin-dist/rin.exe
 
 ## 🧪 测试与路线
 
-- 70 个用例全绿：GitBackend、MemoryService、CLI 端到端，全部真实 git。
+- 89 个用例全绿：GitBackend、MemoryService、ScriptStore、CLI 端到端，全部真实 git。
 - 路线：✅ GitBackend 解耦 · ✅ MemoryService 核心 · ✅ rin CLI ·
-  ✅ SEA 单文件分发 · ⬜ npm 发布（改名 rin-cli）· ⬜ harness 切 core 去重。
+  ✅ SEA 单文件分发 · ✅ v2 规范层（记忆之网、查重提示、脚本仓库、开工体检）·
+  ⬜ npm 发布（改名 rin-cli）。
 
 ## 📄 许可证
 

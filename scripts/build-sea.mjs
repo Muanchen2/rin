@@ -35,7 +35,9 @@ import { inject } from 'postject'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const dist = join(root, 'dist')
-const outExe = join(root, 'rin.exe')
+// The pre-injection exe lives in dist/ — the project root never gets a copy,
+// so PATH stays unambiguous (the ONE deliverable is rin-dist/rin.exe).
+const outExe = join(dist, 'rin.exe')
 
 mkdirSync(dist, { recursive: true })
 rmSync(join(dist, 'cli.js'), { force: true })

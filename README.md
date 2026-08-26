@@ -15,7 +15,7 @@ New sessions pick up where the last one left off, no re-explaining required.
 ![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)
 ![Version](https://img.shields.io/badge/version-v0.1-green.svg)
 ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey.svg)
-![Tests](https://img.shields.io/badge/tests-70%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-89%20passing-brightgreen.svg)
 
 **Zero-dependency single file** · **git-based storage** · **agent-agnostic**
 
@@ -32,11 +32,13 @@ New sessions pick up where the last one left off, no re-explaining required.
 | 🤝 **Multi-agent sharing** | Every AI in a project shares one memory pool — no duplicated work. |
 | 🔒 **Privacy isolation** | The memory store is forcibly separated from your code repo. Pushing code to GitHub never leaks memory. |
 | 📦 **Zero dependency** | A single file with the Node runtime and git embedded — copy it anywhere and run. New-session AIs self-onboard with `rin guide`. |
+| 🧰 **Script library** | Test/tool scripts get their own git repo (`<project>/.rin-scripts/`): registering promotes them out of the temp zone, `run` executes the library copy with zero writes, and `verify` leaves an auditable `{time, exitCode, head}` trail. |
 | 🪓 **Built-in code management** | Ships a full git (`rin git ...`) for versioning code when needed. |
 
-The storage format and path conventions are fully shared with the harness memory
-integration (`<cwd>/.dsh-memory` + `~/.dsh/memory`); the harness keeps its smart
-front-end, this repo is the independent storage core.
+The node storage format stays compatible with the harness memory integration
+(legacy `.dsh-memory` stores are still read). Rin v2 writes each project's own
+`<project>/.rin` store — single-layer by design; ancestor-chain reads are a
+read-only convenience and the central store is an explicit escape hatch.
 
 ## 🚀 Quick start
 
@@ -78,15 +80,15 @@ rin <command>            # or: node src/cli.ts <command>
 
 | Command | Purpose |
 |---|---|
-| `rin remember <id> -t <title> --content <text>` | Save a memory node |
-| `rin read <id>` / `rin list` / `rin search <q>` | Retrieve memory (`--json` supported) |
+| `rin remember <id> -t <title> --content <text> [--related id1,id2]` | Save a memory node, optionally wiring memory-web edges |
+| `rin read <id>` / `rin list` / `rin search <q>` | Retrieve memory (`read` renders related nodes; `--json` supported) |
 | `rin timeline <id>` / `rin log` | History of a node / the whole store |
 | `rin diff <id> <revA> <revB>` / `rin revert <id> --to <rev>` | Inspect / roll back revisions |
 | `rin branch` / `rin checkout` / `rin merge` / `rin archive` / `rin remove` | Store management |
 | `rin init` | Init memory + code repo + privacy isolation + `AGENTS.md` in one step |
-| `rin status` | Memory overview (self-guiding for new agents) |
+| `rin status` | Session-start survey: memory overview, open handoffs, script-library health, loose temp scripts |
 | `rin git ...` | Pass-through to the embedded git for code version control |
-| `rin script add/list/show/run/rm/refresh` | Manage test/tool scripts as memory nodes |
+| `rin script add/list/show/run/verify/rm/refresh` | Project script repository (`.rin-scripts/`): register = promote; `run` zero-write; `verify` audit trail |
 | `rin guide` / `rin help` / `rin --version` | Handbook / usage / version |
 
 Output contract: success → data on stdout, exit 0; failure → error on stderr,
@@ -98,8 +100,8 @@ non-zero exit (`--json` mode prints `{"error": ...}`). No crash-stack leaks.
 Rin/
 ├── LICENSE                 # GPL-3.0-or-later
 ├── THIRD-PARTY-NOTICES.md  # license notices for embedded/build deps
-├── src/                    # source (cli, memory-service, git-backend, …)
-├── tests/                  # node --test suite (70 passing)
+├── src/                    # source (cli, memory-service, script-store, git-backend, …)
+├── tests/                  # node --test suite (89 passing)
 ├── scripts/                # build script + concurrency stress test
 ├── docs/                   # AGENT-GUIDE.md (embedded into the exe) + interop test pack
 ├── rin-dist/               # the one deliverable: rin.exe (126 MB single file)
@@ -125,9 +127,10 @@ If none is found the embed is skipped and the exe falls back to git on PATH.
 
 ## 🧪 Tests & roadmap
 
-- 70 tests, all green: GitBackend, MemoryService, CLI end-to-end — real git throughout.
+- 89 tests, all green: GitBackend, MemoryService, ScriptStore, CLI end-to-end — real git throughout.
 - Roadmap: ✅ decoupled GitBackend · ✅ MemoryService core · ✅ rin CLI ·
-  ✅ SEA single-file distribution · ⬜ npm publish (as `rin-cli`) · ⬜ harness core dedup.
+  ✅ SEA single-file distribution · ✅ v2 normative layer (memory web, dedup hints,
+  script repository, session-start survey) · ⬜ npm publish (as `rin-cli`).
 
 ## 📄 License
 

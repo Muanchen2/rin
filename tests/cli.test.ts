@@ -437,6 +437,25 @@ test('script add copies into an independent git repo; missing 目的 exits 2 wit
   }
 })
 
+test('script add stores the LF-normalized form; EOL-only churn is not dirt', async () => {
+  const env = await makeEnv()
+  try {
+    const crlf = ['// 目的: CRLF 源', 'console.log(1)'].join('\r\n') + '\r\n'
+    await writeFile(join(env.cwd, 'crlf.mjs'), crlf, 'utf8')
+    const added = runCli(['script', 'add', 'crlf.mjs'], env)
+    assert.equal(added.code, 0, added.stderr)
+    // the library copy is LF-canonical
+    const libRaw = await readFile(join(env.cwd, '.rin-scripts', 'crlf.mjs'), 'utf8')
+    assert.doesNotMatch(libRaw, /\r/)
+    // rewriting the identical content with CRLF endings is autocrlf-clean noise, not dirt
+    await writeFile(join(env.cwd, '.rin-scripts', 'crlf.mjs'), crlf, 'utf8')
+    const showJson = asJson(runCli(['script', 'show', 'crlf', '--json'], env)) as { dirty: boolean }
+    assert.equal(showJson.dirty, false)
+  } finally {
+    await env.cleanup()
+  }
+})
+
 test('script list and show build the catalog from headers across comment styles', async () => {
   const env = await makeEnv()
   try {
