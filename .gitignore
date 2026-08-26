@@ -5,6 +5,7 @@ rin-dist/
 *.tsbuildinfo
 .dsh-memory/
 rin.exe
+.tmp/
 
 # OS / editor cruft
 .DS_Store
