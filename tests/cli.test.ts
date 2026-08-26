@@ -761,11 +761,15 @@ test('rin status reports the script library and loose .tmp scripts, silent when 
     // a registered .tmp file no longer counts as loose
     await writeFile(join(env.cwd, '.tmp', 'loose.py'), '# 目的: 未登记\nprint(1)\n', 'utf8')
     await writeFile(join(env.cwd, '.tmp', 'notes.txt'), 'not a script\n', 'utf8')
+    // nested layout (.tmp/scripts/) is scanned too
+    await mkdir(join(env.cwd, '.tmp', 'scripts'), { recursive: true })
+    await writeFile(join(env.cwd, '.tmp', 'scripts', 'nested.js'), '// 目的: 未登记的嵌套散件\nconsole.log(1)\n', 'utf8')
 
     const status = runCli(['status'], env)
     assert.match(status.stdout, /脚本: 登记 1 个（1 个从未 verify）/)
-    assert.match(status.stdout, /临时区: 1 个未登记脚本/)
+    assert.match(status.stdout, /临时区: 2 个未登记脚本/)
     assert.match(status.stdout, /\.tmp\/loose\.py/)
+    assert.match(status.stdout, /\.tmp\/scripts\/nested\.js/)
     assert.doesNotMatch(status.stdout, /\.tmp\/kept\.mjs/)
     assert.doesNotMatch(status.stdout, /notes\.txt/)
 

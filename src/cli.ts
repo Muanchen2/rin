@@ -16,7 +16,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync, writeSync } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join, sep } from 'node:path'
 
 import { GitBackend, resolveGitBinary } from './git-backend.ts'
 import { MemoryService, appendRelatedIds, parseRelatedIds, similarIds, variantIds } from './memory-service.ts'
@@ -651,28 +651,30 @@ async function cmdStatus(ctx: CommandContext): Promise<void> {
 }
 
 /**
- * Script-extension files sitting directly in `<workspace>/.tmp` that have no
- * library copy under the same id + extension — the "promote or delete"
- * candidates for the status report.
+ * Script-extension files anywhere under `<workspace>/.tmp` (recursive, so the
+ * conventional `.tmp/scripts/` layout is covered) that have no library copy
+ * under the same id + extension — the "promote or delete" candidates for the
+ * status report.
  */
 async function looseTempScripts(workspace: string, entries: readonly ScriptEntry[]): Promise<string[]> {
   const tmpDir = join(workspace, '.tmp')
   let names: string[]
   try {
-    names = await readdir(tmpDir)
+    names = await readdir(tmpDir, { recursive: true })
   } catch {
     return []
   }
   const known = new Set(entries.map(entry => `${entry.id}${entry.ext}`))
   const loose: string[] = []
-  for (const name of names.sort()) {
-    if (!(await stat(join(tmpDir, name)).then(info => info.isFile()).catch(() => false))) continue
-    const dot = name.lastIndexOf('.')
-    const ext = dot < 0 ? '' : name.slice(dot).toLowerCase()
+  for (const rel of names.sort()) {
+    if (!(await stat(join(tmpDir, rel)).then(info => info.isFile()).catch(() => false))) continue
+    const base = basename(rel)
+    const dot = base.lastIndexOf('.')
+    const ext = dot < 0 ? '' : base.slice(dot).toLowerCase()
     if (!(SCRIPT_EXTENSIONS as readonly string[]).includes(ext)) continue
     // dot >= 0 here: the extension whitelist already rejected extension-less files
-    if (known.has(name)) continue
-    loose.push(`.tmp/${name}`)
+    if (known.has(base)) continue
+    loose.push(`.tmp/${rel.split(sep).join('/')}`)
   }
   return loose
 }
