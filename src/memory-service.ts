@@ -66,10 +66,11 @@ export function branchNameError(name: string): string | undefined {
  * Serialize one store write across every caller sharing this module instance.
  * Concurrent writes from parallel callers would interleave their file writes
  * and `git add -A` staging, so a write (file change plus its commit) must run
- * atomically. Reads stay concurrent.
+ * atomically. Reads stay concurrent. Exported so the second git-backed store
+ * (the script repository) shares the same global write chain.
  */
 let writeTail: Promise<void> = Promise.resolve()
-function serializeWrite<T>(task: () => Promise<T>): Promise<T> {
+export function serializeWrite<T>(task: () => Promise<T>): Promise<T> {
   const run = writeTail.then(task, task)
   writeTail = run.then(() => undefined, () => undefined)
   return run
@@ -108,8 +109,9 @@ const WRITE_LOCK_STALE_MS = 30_000
 const WRITE_LOCK_RETRIES = 300
 const WRITE_LOCK_RETRY_DELAY_MS = 100
 
-/** Run `task` while holding the store's cross-process write lock. */
-async function withWriteLock<T>(storeDir: string, task: () => Promise<T>): Promise<T> {
+/** Run `task` while holding the store's cross-process write lock. Exported
+ * for the script repository, which locks its own directory the same way. */
+export async function withWriteLock<T>(storeDir: string, task: () => Promise<T>): Promise<T> {
   const lockPath = writeLockPath(storeDir)
   const debug = process.env.RIN_LOCK_DEBUG === '1'
   lockLog(`trying ${lockPath}`)

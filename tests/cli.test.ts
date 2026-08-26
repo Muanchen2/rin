@@ -387,73 +387,234 @@ test('merge conflict reports both sides, then --ours reconciles', async () => {
   }
 })
 
-test('script add/list/show roundtrip', async () => {
+/** Count commits of the script repository (0 before its first add). */
+function scriptCommitCount(env: CliEnv): number {
+  const result = runCli(['git', '-C', '.rin-scripts', 'rev-list', '--count', 'HEAD'], env)
+  return result.code === 0 ? Number(result.stdout.trim()) : 0
+}
+
+test('script add copies into an independent git repo; missing 目的 exits 2 with template', async () => {
+  const env = await makeEnv()
+  try {
+    await mkdir(join(env.cwd, '.tmp'), { recursive: true })
+    const source = [
+      '#!/usr/bin/env node',
+      '// 目的: 打印问候语',
+      '// 用法: greet <名字>',
+      '// 期望: stdout 含问候词',
+      'console.log("hi " + process.argv[2])',
+    ].join('\n')
+    await writeFile(join(env.cwd, '.tmp', 'greet.mjs'), source, 'utf8')
+
+    const added = runCli(['script', 'add', '.tmp/greet.mjs'], env)
+    assert.equal(added.code, 0, added.stderr)
+    assert.match(added.stdout, /registered greet \(\.rin-scripts\/greet\.mjs\)/)
+    // a .tmp source earns the temporary-zone hint
+    assert.match(added.stdout, /源件仍在临时区/)
+    // the library is its own git repository with its own commit
+    assert.ok((await stat(join(env.cwd, '.rin-scripts', '.git'))).isDirectory())
+    const history = runCli(['git', '-C', '.rin-scripts', 'log', '--format=%s'], env)
+    assert.match(history.stdout, /^script: add greet/m)
+
+    // re-adding the same id produces an update commit
+    await writeFile(join(env.cwd, '.tmp', 'greet.mjs'), `${source}\n// touched\n`, 'utf8')
+    const updated = runCli(['script', 'add', '.tmp/greet.mjs'], env)
+    assert.equal(updated.code, 0, updated.stderr)
+    assert.match(updated.stdout, /updated greet/)
+    const history2 = runCli(['git', '-C', '.rin-scripts', 'log', '--format=%s'], env)
+    assert.match(history2.stdout, /^script: update greet/m)
+
+    // a script without 目的 is refused with the header template
+    await writeFile(join(env.cwd, 'naked.mjs'), 'console.log("no header")\n', 'utf8')
+    const naked = runCli(['script', 'add', 'naked.mjs'], env)
+    assert.equal(naked.code, 2)
+    assert.match(naked.stderr, /缺少「目的」字段/)
+    assert.match(naked.stderr, /# 用法: 调用方式与参数说明/)
+    assert.match(runCli(['scripts'], env).stdout, /greet  打印问候语（从未验证）/)
+    assert.doesNotMatch(runCli(['scripts'], env).stdout, /naked/)
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('script list and show build the catalog from headers across comment styles', async () => {
   const env = await makeEnv()
   try {
     await mkdir(join(env.cwd, 'tools'), { recursive: true })
-    await writeFile(join(env.cwd, 'tools', 'hello.mjs'), 'console.log("hello from script")\n', 'utf8')
-
-    const added = runCli(['script', 'add', 'tools/hello.mjs', '-t', 'Hello 脚本', '-d', '打印 hello', '-m', '登记 hello'], env)
-    assert.equal(added.code, 0, added.stderr)
-    assert.equal(added.stdout.trim(), 'registered scripts/tools/hello')
+    await writeFile(join(env.cwd, 'tools', 'greet.mjs'), [
+      '#!/usr/bin/env node',
+      '// 目的: 打印问候语',
+      '// 用法: greet <名字>',
+      '// 期望: stdout 含问候词',
+      'console.log("hi")',
+    ].join('\n'), 'utf8')
+    await writeFile(join(env.cwd, 'tools', 'boom.mjs'), [
+      '// 目的：故意非零退出（全角冒号头）',
+      '// 用法: boom',
+      'process.exit(7)',
+    ].join('\n'), 'utf8')
+    runCli(['script', 'add', 'tools/greet.mjs'], env)
+    runCli(['script', 'add', 'tools/boom.mjs'], env)
 
     const list = runCli(['scripts'], env)
     assert.equal(list.code, 0, list.stderr)
-    assert.equal(list.stdout, 'tools/hello\n')
+    assert.match(list.stdout, /greet  打印问候语（从未验证）/)
+    assert.match(list.stdout, /boom  故意非零退出（全角冒号头）（从未验证）/)
 
-    const show = asJson(runCli(['script', 'show', 'tools/hello', '--json'], env)) as {
-      node: { title: string; content: string }
-      status: string
+    const rows = asJson(runCli(['script', 'list', '--json'], env)) as Array<{ id: string; purpose: string; lastVerify: string | null }>
+    assert.deepEqual(rows.map(row => row.id), ['boom', 'greet'])
+    assert.equal(rows[1]!.purpose, '打印问候语')
+    assert.equal(rows[1]!.lastVerify, null)
+
+    const show = runCli(['script', 'show', 'greet'], env)
+    assert.equal(show.code, 0, show.stderr)
+    assert.match(show.stdout, /目的: 打印问候语/)
+    assert.match(show.stdout, /用法: greet <名字>/)
+    assert.match(show.stdout, /期望: stdout 含问候词/)
+    assert.doesNotMatch(show.stdout, /覆盖:/)
+    assert.match(show.stdout, /状态: 干净/)
+
+    const showJson = asJson(runCli(['script', 'show', 'boom', '--json'], env)) as {
+      id: string
+      header: { purpose?: string }
+      verifies: unknown[]
+      dirty: boolean
     }
-    assert.equal(show.node.title, 'Hello 脚本')
-    assert.match(show.node.content, /路径: .*tools[\\/]hello\.mjs/)
-    assert.match(show.node.content, /描述: 打印 hello/)
-    assert.equal(show.status, 'ok')
-
-    // search finds the registration through the normal memory search
-    const hits = asJson(runCli(['search', '打印 hello', '--json'], env)) as Array<{ hits: Array<{ id: string }> }>
-    assert.ok(hits.some(entry => entry.hits.some(hit => hit.id === 'scripts/tools/hello')))
+    assert.equal(showJson.id, 'boom')
+    assert.equal(showJson.header.purpose, '故意非零退出（全角冒号头）')
+    assert.deepEqual(showJson.verifies, [])
+    assert.equal(showJson.dirty, false)
   } finally {
     await env.cleanup()
   }
 })
 
-test('script run executes with the right interpreter and exit code', async () => {
+test('script run executes the library copy with exit passthrough and zero commits', async () => {
   const env = await makeEnv()
   try {
     await mkdir(join(env.cwd, 'tools'), { recursive: true })
-    await writeFile(join(env.cwd, 'tools', 'greet.mjs'), 'console.log("hi " + process.argv[2])\n', 'utf8')
+    await writeFile(join(env.cwd, 'tools', 'greet.mjs'), [
+      '// 目的: 打印问候语',
+      'console.log("hi " + process.argv[2])',
+    ].join('\n'), 'utf8')
+    await writeFile(join(env.cwd, 'tools', 'boom.mjs'), ['// 目的: 故意失败', 'process.exit(7)'].join('\n'), 'utf8')
     runCli(['script', 'add', 'tools/greet.mjs'], env)
+    runCli(['script', 'add', 'tools/boom.mjs'], env)
 
-    const run = runCli(['script', 'run', 'tools/greet', '--', '凛'], env)
+    // delete the sources: run must work from the library copy alone
+    await rm(join(env.cwd, 'tools', 'greet.mjs'))
+    await rm(join(env.cwd, 'tools', 'boom.mjs'))
+
+    const commitsBefore = scriptCommitCount(env)
+    const run = runCli(['script', 'run', 'greet', '--', '凛'], env)
     assert.equal(run.code, 0, run.stderr)
     assert.equal(run.stdout, 'hi 凛\n')
-
-    // a failing script propagates its exit code
-    await writeFile(join(env.cwd, 'tools', 'boom.mjs'), 'process.exit(7)\n', 'utf8')
-    runCli(['script', 'add', 'tools/boom.mjs'], env)
-    const boom = runCli(['script', 'run', 'tools/boom'], env)
+    const boom = runCli(['script', 'run', 'boom'], env)
     assert.equal(boom.code, 7)
+    // runs never touch the repository history (or anything else)
+    assert.equal(scriptCommitCount(env), commitsBefore)
   } finally {
     await env.cleanup()
   }
 })
 
-test('script rm unregisters without touching the file, refresh detects missing files', async () => {
+test('script verify records success AND failure into the committed audit log; show shows them', async () => {
   const env = await makeEnv()
   try {
-    await writeFile(join(env.cwd, 'temp.mjs'), 'console.log(1)\n', 'utf8')
-    runCli(['script', 'add', 'temp.mjs'], env)
-    assert.equal(runCli(['script', 'rm', 'temp'], env).stdout.trim(), 'unregistered scripts/temp')
-    assert.equal(runCli(['scripts'], env).stdout, '')
-    assert.ok(await (await import('node:fs/promises')).access(join(env.cwd, 'temp.mjs')).then(() => true).catch(() => false))
+    await writeFile(join(env.cwd, 'ok.mjs'), ['// 目的: 应当通过', 'process.exit(0)'].join('\n'), 'utf8')
+    await writeFile(join(env.cwd, 'bad.mjs'), ['// 目的: 应当失败', 'process.exit(3)'].join('\n'), 'utf8')
+    runCli(['script', 'add', 'ok.mjs'], env)
+    runCli(['script', 'add', 'bad.mjs'], env)
+    const commitsBefore = scriptCommitCount(env)
 
-    // refresh flags a registration whose file was deleted
-    await writeFile(join(env.cwd, 'gone.mjs'), 'console.log(1)\n', 'utf8')
-    runCli(['script', 'add', 'gone.mjs'], env)
-    await rm(join(env.cwd, 'gone.mjs'))
-    const refreshed = asJson(runCli(['script', 'refresh', '--json'], env)) as Array<{ id: string; status: string }>
-    assert.deepEqual(refreshed, [{ id: 'scripts/gone', status: 'missing' }])
+    const good = runCli(['script', 'verify', 'ok'], env)
+    assert.equal(good.code, 0, good.stderr)
+    assert.match(good.stdout, /verified ok: exit 0/)
+    // nonzero exits are recorded too — that is exactly what verify is for
+    const ugly = runCli(['script', 'verify', 'bad'], env)
+    assert.equal(ugly.code, 3)
+    assert.match(ugly.stdout, /verified bad: exit 3/)
+
+    // two verify runs, two audit commits
+    assert.equal(scriptCommitCount(env), commitsBefore + 2)
+    const logRaw = await readFile(join(env.cwd, '.rin-scripts', '.verify', 'bad.jsonl'), 'utf8')
+    const record = JSON.parse(logRaw.trim()) as { time: string; exitCode: number; head: string }
+    assert.equal(record.exitCode, 3)
+    assert.ok(!Number.isNaN(Date.parse(record.time)))
+    assert.match(record.head, /^[0-9a-f]{40}$/)
+
+    const show = runCli(['script', 'show', 'bad'], env)
+    assert.match(show.stdout, /最近验证:\n  \d{4}-\d{2}-\d{2} \d{2}:\d{2}  exit 3  @ [0-9a-f]{12}/)
+    const showJson = asJson(runCli(['script', 'show', 'ok', '--json'], env)) as { verifies: Array<{ exitCode: number }> }
+    assert.deepEqual(showJson.verifies.map(entry => entry.exitCode), [0])
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('script rm deletes the library copy and log but not the source; refresh reports health', async () => {
+  const env = await makeEnv()
+  try {
+    await writeFile(join(env.cwd, 'keepme.mjs'), ['// 目的: 原件不受影响', 'console.log(1)'].join('\n'), 'utf8')
+    runCli(['script', 'add', 'keepme.mjs'], env)
+
+    const removed = runCli(['script', 'rm', 'keepme'], env)
+    assert.equal(removed.code, 0, removed.stderr)
+    assert.match(removed.stdout, /removed keepme/)
+    assert.equal(runCli(['scripts'], env).stdout, '')
+    await assert.rejects(stat(join(env.cwd, '.rin-scripts', 'keepme.mjs')))
+    // the ORIGINAL source file is independent and untouched
+    assert.ok((await stat(join(env.cwd, 'keepme.mjs'))).isFile())
+
+    // refresh on an empty library says so
+    const emptyRefresh = runCli(['script', 'refresh'], env)
+    assert.match(emptyRefresh.stdout, /为空/)
+
+    // manual dirt and a header-less stray are flagged
+    await writeFile(join(env.cwd, '.rin-scripts', 'dirty.mjs'), ['// 目的: 将被手改', 'console.log(1)'].join('\n'), 'utf8')
+    runCli(['script', 'add', 'dirty.mjs'], env)
+    await writeFile(join(env.cwd, '.rin-scripts', 'dirty.mjs'), ['// 目的: 手改未提交', 'console.log(2)'].join('\n'), 'utf8')
+    await writeFile(join(env.cwd, '.rin-scripts', 'stray.py'), 'print(1)\n', 'utf8')
+    const problems = asJson(runCli(['script', 'refresh', '--json'], env)) as { total: number; problems: Array<{ id: string; issue: string }> }
+    assert.equal(problems.total, 2)
+    assert.ok(problems.problems.some(problem => problem.id === 'dirty' && /未提交改动/.test(problem.issue)))
+    assert.ok(problems.problems.some(problem => problem.id === 'stray' && /目的/.test(problem.issue)))
+
+    // re-adding commits the dirt away; removing the stray heals the library
+    runCli(['script', 'add', '.rin-scripts/dirty.mjs'], env)
+    runCli(['script', 'rm', 'stray'], env)
+    const healed = runCli(['script', 'refresh'], env)
+    assert.match(healed.stdout, /脚本库健康：1 个脚本/)
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('the code repository stays clean of script operations; .gitignore gains .rin-scripts/', async () => {
+  const env = await makeEnv()
+  try {
+    assert.equal(runCli(['init'], env).code, 0)
+    await writeFile(join(env.cwd, 'v.mjs'), ['// 目的: 干净共居', 'console.log(1)'].join('\n'), 'utf8')
+    assert.equal(runCli(['script', 'add', 'v.mjs'], env).code, 0)
+    const firstVerify = runCli(['script', 'verify', 'v'], env)
+    assert.equal(firstVerify.code, 0, firstVerify.stderr)
+    assert.match(firstVerify.stdout, /verified v: exit 0/)
+
+    // the ignore file covers both the memory store and the script library
+    const ignore = await readFile(join(env.cwd, '.gitignore'), 'utf8')
+    assert.match(ignore, /\.rin\//)
+    assert.match(ignore, /\.rin-scripts\//)
+    // the script library is NOT tracked by the code repository
+
+    // commit the current state, then confirm later operations add no dirt
+    assert.equal(runCli(['git', 'add', '-A'], env).code, 0)
+    assert.equal(runCli(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-m', 'base'], env).code, 0)
+    assert.equal(runCli(['script', 'run', 'v'], env).code, 0)
+    assert.equal(runCli(['script', 'verify', 'v'], env).code, 0)
+    assert.equal(runCli(['git', 'status', '--porcelain'], env).stdout, '')
+    const tracked = runCli(['git', 'ls-files'], env).stdout
+    assert.doesNotMatch(tracked, /\.rin-scripts\//)
+    assert.match(tracked, /v\.mjs/)
   } finally {
     await env.cleanup()
   }
@@ -465,7 +626,21 @@ test('script usage errors exit 2', async () => {
     assert.equal(runCli(['script', 'add'], env).code, 2)
     assert.equal(runCli(['script', 'add', 'nope.mjs'], env).code, 2)
     assert.equal(runCli(['script', 'bogus'], env).code, 2)
-    assert.equal(runCli(['script', 'run', 'unregistered'], env).code, 2)
+    assert.equal(runCli(['script', 'run', 'ghost'], env).code, 2)
+    assert.equal(runCli(['script', 'show', 'ghost'], env).code, 2)
+    assert.equal(runCli(['script', 'rm', 'ghost'], env).code, 2)
+
+    // unsupported extension
+    await writeFile(join(env.cwd, 'data.txt'), 'plain\n', 'utf8')
+    const txt = runCli(['script', 'add', 'data.txt'], env)
+    assert.equal(txt.code, 2)
+    assert.match(txt.stderr, /unsupported script extension/)
+
+    // flat ids only: a slash-bearing --id is rejected
+    await writeFile(join(env.cwd, 'nested.mjs'), '# 目的: x\nconsole.log(1)', 'utf8')
+    const slashed = runCli(['script', 'add', 'nested.mjs', '--id', 'a/b'], env)
+    assert.equal(slashed.code, 2)
+    assert.match(slashed.stderr, /invalid script id/)
   } finally {
     await env.cleanup()
   }

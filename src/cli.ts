@@ -57,12 +57,13 @@ Commands:
   init [--memory-only]                                     ensure memory store (+ code git repo by default)
   status                                                        project memory overview (run at session start)
   scope                                                         show the cwd ancestor store chain
-  script add <path> [-t <title>] [-d <desc>] [-m <message>]    register a script file
-  script list                                                   list registered scripts
-  script show <name>                                            show a registration + file status
-  script run <name> [-- args...]                                run a registered script
-  script rm <name>                                              unregister a script
-  script refresh                                                check registered files still exist
+  script add <path> [--id x]                                    register a script into .rin-scripts (header-checked)
+  script list                                                   catalog from headers (id / purpose / last verify)
+  script show <id>                                              header + recent verifications + dirty flag
+  script run <id> [-- args...]                                  run the library copy (zero writes, exit passthrough)
+  script verify <id> [args...]                                  run + record {time, exitCode, head} into the repo
+  script rm <id>                                                remove a script and its verify log
+  script refresh                                                library health: header errors + uncommitted changes
   guide                                                         full agent guide (rules, id naming, scope)
   git <args...>                                                 run the embedded git (project code version control)
   help                                                          show this help
@@ -131,7 +132,7 @@ function parseArgs(argv: readonly string[]): ParsedArgs {
         continue
       }
       const longName = name === 't' ? 'title' : name === 'm' ? 'message' : name === 'd' ? 'description' : name
-      if (longName === 'central' || longName === 'title' || longName === 'message' || longName === 'content' || longName === 'prefix' || longName === 'description' || longName === 'to' || longName === 'related') {
+      if (longName === 'central' || longName === 'title' || longName === 'message' || longName === 'content' || longName === 'prefix' || longName === 'description' || longName === 'to' || longName === 'related' || longName === 'id') {
         const { value, next } = takeValue(name, inline, index)
         options[longName] = value
         if (longName === 'central') central = value
@@ -731,8 +732,9 @@ async function runGitCwd(gitBinary: string, args: readonly string[]): Promise<st
 
 /**
  * Make the code repository at `repoRoot` ignore the memory stores
- * (`.rin/` and the legacy `.dsh-memory/`), appending to its .gitignore when
- * the pattern is not already present (any level).
+ * (`.rin/`, legacy `.dsh-memory/`) and the script repository
+ * (`.rin-scripts/` — it owns its own git history), appending missing
+ * patterns to its .gitignore.
  */
 async function ensureMemoryIgnored(gitBinary: string, repoRoot: string): Promise<void> {
   try {
@@ -744,7 +746,7 @@ async function ensureMemoryIgnored(gitBinary: string, repoRoot: string): Promise
       // no .gitignore yet
     }
     const lines = content.split(/\r?\n/)
-    for (const pattern of ['.rin/', '.dsh-memory/']) {
+    for (const pattern of ['.rin/', '.dsh-memory/', '.rin-scripts/']) {
       const bare = pattern.replace(/\/$/, '')
       const already = lines.some(line => line.trim() === bare || line.trim() === pattern)
       if (!already) {
