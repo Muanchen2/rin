@@ -225,6 +225,89 @@ async function isStaleWriteLock(lockPath: string): Promise<boolean> {
 }
 
 /**
+ * Extract the ids named in a node's `相关记忆:` line — the memory web's
+ * edges. Both half- and full-width colons are accepted (the harness writes
+ * half-width, agents may type full-width); entries are split on `,` `，` `、`,
+ * trimmed, deduplicated, order-preserving. The FIRST matching line wins,
+ * mirroring the harness renderer.
+ * @param content - a node body.
+ * @returns the declared neighbor ids; empty when the body carries no line.
+ */
+export function parseRelatedIds(content: string): string[] {
+  const match = /相关记忆[:：]\s*([^\n]+)/.exec(content)
+  if (match === null) return []
+  return splitIdList(match[1]!)
+}
+
+/** Split one comma/fullwidth-comma/enum-comma separated id list, trimmed and deduplicated. */
+function splitIdList(raw: string): string[] {
+  const seen = new Set<string>()
+  const ids: string[] = []
+  for (const part of raw.split(/[,，、]/)) {
+    const id = part.trim()
+    if (id === '' || seen.has(id)) continue
+    seen.add(id)
+    ids.push(id)
+  }
+  return ids
+}
+
+/**
+ * Merge ids into a body's trailing `相关记忆:` line, creating the line when
+ * absent (appended at the very end of the body — the web-edge convention).
+ * Ids already on the line are skipped, so repeated writes stay clean.
+ * @param content - the node body to merge into.
+ * @param ids - the neighbor ids to add.
+ * @returns the updated body; unchanged when every id is already present.
+ */
+export function appendRelatedIds(content: string, ids: readonly string[]): string {
+  const fresh = ids.filter(id => !parseRelatedIds(content).includes(id))
+  if (fresh.length === 0) return content
+  const match = /相关记忆[:：][^\n]*/.exec(content)
+  if (match !== null) {
+    // index-based splice: ids may contain `$`, which String.replace would eat
+    const at = match.index
+    const lineEnd = at + match[0].length
+    return `${content.slice(0, lineEnd)}, ${fresh.join(', ')}${content.slice(lineEnd)}`
+  }
+  const base = content.trimEnd()
+  return `${base}\n相关记忆: ${fresh.join(', ')}`
+}
+
+/**
+ * Ids that differ from `id` only in `-` vs `/` segment boundaries, sorted
+ * (e.g. `handoff-x` vs `handoff/x`). Auto-derived ids flatten `/` to `-`, so
+ * such a twin usually means one memo exists under two addresses while reads
+ * under either single address see only their own copy.
+ * @param ids - the candidate id list.
+ * @param id - the written id whose spelling variants to find.
+ * @returns the variant ids, sorted.
+ */
+export function variantIds(ids: readonly string[], id: string): string[] {
+  const folded = id.replace(/[/-]/g, '#')
+  return ids.filter(other => other !== id && other.replace(/[/-]/g, '#') === folded).sort()
+}
+
+/**
+ * Ids sharing `id`'s exact parent path (excluding `id` itself), sorted.
+ * Root-level ids match other root-level ids; a nested id only matches ids in
+ * its own directory, never descendants.
+ * @param ids - the candidate id list.
+ * @param id - the id whose siblings to find.
+ * @returns the sibling ids, sorted.
+ */
+export function similarIds(ids: readonly string[], id: string): string[] {
+  const parent = id.includes('/') ? id.slice(0, id.lastIndexOf('/')) : ''
+  return ids
+    .filter((other) => {
+      if (other === id) return false
+      const otherParent = other.includes('/') ? other.slice(0, other.lastIndexOf('/')) : ''
+      return otherParent === parent
+    })
+    .sort()
+}
+
+/**
  * Memory store service over git-backends.
  *
  * @param git - the git backend to operate stores with (spawn injected).

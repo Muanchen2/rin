@@ -18,11 +18,11 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
 import { GitBackend, resolveGitBinary } from './git-backend.ts'
-import { MemoryService } from './memory-service.ts'
+import { MemoryService, appendRelatedIds, parseRelatedIds, similarIds, variantIds } from './memory-service.ts'
 import { createNodeSpawn } from './node-spawn.ts'
 import { cmdScript } from './script-cmd.ts'
 import type { CommandContext } from './cli-types.ts'
-import type { ChainStore, MemoryScope, MergeResult, SearchHit } from './types.ts'
+import type { ChainStore, MemoryScope, MergeResult, RelatedNode, RememberHints, SearchHit } from './types.ts'
 
 const CWD = process.cwd()
 
@@ -39,7 +39,7 @@ Usage:
   rin --json <command> [args]   structured output for machines
 
 Commands:
-  remember <id> [-t <title>] [-m <message>] [--content <text>]   write a node (content: --content, else stdin)
+  remember <id> [-t <title>] [-m <message>] [--content <text>] [--related id1,id2]   write a node (content: --content, else stdin)
   read <id>                                                     read a node and its timeline
   list [--prefix <p>]                                           list node ids
   search <query>                                                search stores; without --scope, the cwd chain + central
@@ -131,7 +131,7 @@ function parseArgs(argv: readonly string[]): ParsedArgs {
         continue
       }
       const longName = name === 't' ? 'title' : name === 'm' ? 'message' : name === 'd' ? 'description' : name
-      if (longName === 'central' || longName === 'title' || longName === 'message' || longName === 'content' || longName === 'prefix' || longName === 'description' || longName === 'to') {
+      if (longName === 'central' || longName === 'title' || longName === 'message' || longName === 'content' || longName === 'prefix' || longName === 'description' || longName === 'to' || longName === 'related') {
         const { value, next } = takeValue(name, inline, index)
         options[longName] = value
         if (longName === 'central') central = value
@@ -258,17 +258,59 @@ async function cmdRemember(ctx: CommandContext, args: readonly string[]): Promis
   // backslash-n (e.g. `目标: …\n进度: …`) into --content; turn those into
   // real newlines so handoffs and structured notes stay readable.
   content = content.replace(/\\n/g, '\n')
+  // Memory web edges: `--related` merges the named ids into the body's
+  // trailing 相关记忆 line. Targets are existence-checked first; dangling ids
+  // are still written (forward references are legal) but warned in the hints.
+  const danglingRelated: string[] = []
+  const relatedRaw = ctx.options.related
+  if (relatedRaw !== undefined) {
+    const relatedIds = parseRelatedIds(`相关记忆: ${relatedRaw}`)
+    if (relatedIds.length === 0) {
+      fail(ctx.json, EXIT_USAGE, 'remember --related requires at least one node id (comma separated)')
+    }
+    for (const relatedId of relatedIds) {
+      const target = await ctx.service.read(ctx.scope, workspaceOf(ctx.scope), relatedId)
+      if (target === undefined) danglingRelated.push(relatedId)
+    }
+    content = appendRelatedIds(content, relatedIds)
+  }
   const result = await ctx.service.remember(ctx.scope, workspaceOf(ctx.scope), {
     id,
     title,
     content,
     message: ctx.options.message,
   })
+  // Duplicate pressure hints, computed against the catalogue AFTER the write.
+  const known = await ctx.service.list(ctx.scope, workspaceOf(ctx.scope))
+  const hints: RememberHints = {
+    similar: similarIds(known, id),
+    variants: variantIds(known, id),
+    danglingRelated,
+  }
   out(
     ctx.json,
-    () => `saved ${id} (${result.timeline[0]?.revision === undefined ? '?' : shortRev(result.timeline[0]!.revision)})`,
-    result,
+    () => `${renderRememberHints(`saved ${id} (${result.timeline[0]?.revision === undefined ? '?' : shortRev(result.timeline[0]!.revision)})`, hints)}`,
+    { ...result, hints },
   )
+}
+
+/**
+ * Append the post-write hint blocks to a remember's success line: duplicate
+ * siblings, `-`/`/` spelling twins, and dangling --related targets. Every
+ * block is conditional; a hint-free write renders exactly like v1.
+ */
+function renderRememberHints(line: string, hints: RememberHints): string {
+  let text = line
+  if (hints.similar.length > 0) {
+    text += `\n\n同目录下已有记忆（同主题请用相同 id 更新而非新建）：\n${hints.similar.map(sibling => `- ${sibling}`).join('\n')}`
+  }
+  if (hints.variants.length > 0) {
+    text += `\n\n警告：已存在仅 / 与 - 拼写不同的疑似同主题记忆，先确认正身 id（用相同 id 更新），必要时把内容合并到正身后 remove 本副本：\n${hints.variants.map(variant => `- ${variant}`).join('\n')}`
+  }
+  if (hints.danglingRelated.length > 0) {
+    text += `\n\n提示：以下关联 id 当前不存在（关联边已写入，邻居可后补）：\n${hints.danglingRelated.map(missing => `- ${missing}`).join('\n')}`
+  }
+  return text
 }
 
 async function cmdRead(ctx: CommandContext, args: readonly string[]): Promise<void> {
@@ -276,10 +318,23 @@ async function cmdRead(ctx: CommandContext, args: readonly string[]): Promise<vo
   if (id === undefined) fail(ctx.json, EXIT_USAGE, 'read requires a node id')
   const found = await ctx.service.read(ctx.scope, workspaceOf(ctx.scope), id)
   if (found === undefined) fail(ctx.json, EXIT_FAILURE, `no memory "${id}"`)
+  // Memory web, forward one hop: resolve the ids on the node's 相关记忆 line
+  // to their titles. A dangling edge stays listed, marked missing.
+  const related: RelatedNode[] = []
+  for (const relatedId of parseRelatedIds(found.node.content)) {
+    const neighbor = await ctx.service.read(ctx.scope, workspaceOf(ctx.scope), relatedId)
+    related.push(neighbor === undefined ? { id: relatedId } : { id: relatedId, title: neighbor.node.title })
+  }
   out(
     ctx.json,
-    () => `# ${found.node.title}\n\n${found.node.content}`,
-    found,
+    () => {
+      let text = `# ${found.node.title}\n\n${found.node.content}`
+      if (related.length > 0) {
+        text += `\n\n## 关联\n\n${related.map(entry => entry.title === undefined ? `- ${entry.id}（缺失）` : `- ${entry.id} — ${entry.title}`).join('\n')}`
+      }
+      return text
+    },
+    { ...found, related },
   )
 }
 

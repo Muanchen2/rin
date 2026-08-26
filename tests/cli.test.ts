@@ -627,3 +627,97 @@ test('rin init writes an AGENTS.md convention file for agent software', async ()
     await env.cleanup()
   }
 })
+
+test('remember --related merges web edges; read renders the 关联 section', async () => {
+  const env = await makeEnv()
+  try {
+    runCli(['remember', 'target-a', '-t', 'Target A', '--content', '邻居正文'], env)
+    const saved = runCli(['remember', 'main', '-t', 'Main', '--content', '主记忆', '--related', 'target-a,ghost/x'], env)
+    assert.equal(saved.code, 0, saved.stderr)
+    assert.match(saved.stdout, /saved main/)
+    // dangling targets are warned but do not fail the write
+    assert.match(saved.stdout, /以下关联 id 当前不存在/)
+    assert.match(saved.stdout, /- ghost\/x/)
+
+    const read = runCli(['read', 'main'], env)
+    assert.equal(read.code, 0, read.stderr)
+    assert.match(read.stdout, /## 关联/)
+    assert.match(read.stdout, /- target-a — Target A/)
+    assert.match(read.stdout, /- ghost\/x（缺失）/)
+
+    const parsed = asJson(runCli(['read', 'main', '--json'], env)) as { related: Array<{ id: string; title?: string }> }
+    assert.deepEqual(parsed.related, [{ id: 'target-a', title: 'Target A' }, { id: 'ghost/x' }])
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('a 相关记忆 line written by hand (full-width colon) is parsed on read', async () => {
+  const env = await makeEnv()
+  try {
+    runCli(['remember', 'sibling', '-t', 'Sibling', '--content', 'x'], env)
+    runCli(['remember', 'note', '-t', 'Note', '--content', '结论在此\\n相关记忆：sibling'], env)
+    const read = asJson(runCli(['read', 'note', '--json'], env)) as { node: { content: string }; related: Array<{ id: string }> }
+    assert.equal(read.node.content, '结论在此\n相关记忆：sibling')
+    assert.deepEqual(read.related.map(entry => entry.id), ['sibling'])
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('--related is idempotent: rewriting the same edge does not duplicate it', async () => {
+  const env = await makeEnv()
+  try {
+    runCli(['remember', 'peer', '-t', 'Peer', '--content', 'x'], env)
+    runCli(['remember', 'n', '-t', 'N', '--content', 'v1', '--related', 'peer'], env)
+    const again = runCli(['remember', 'n', '-t', 'N', '--content', 'v2\n相关记忆: peer', '--related', 'peer'], env)
+    assert.equal(again.code, 0, again.stderr)
+    const read = asJson(runCli(['read', 'n', '--json'], env)) as { node: { content: string }; related: Array<{ id: string }> }
+    assert.equal((read.node.content.match(/相关记忆/g) ?? []).length, 1)
+    assert.deepEqual(read.related.map(entry => entry.id), ['peer'])
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('remember prints duplicate-sibling and spelling-variant warnings as hints', async () => {
+  const env = await makeEnv()
+  try {
+    // a lone first write stays hint-free (v1 output shape)
+    const first = runCli(['remember', 'dir/first', '-t', 'F', '--content', 'x'], env)
+    assert.equal(first.code, 0, first.stderr)
+    assert.doesNotMatch(first.stdout, /同目录|警告|提示/)
+
+    // a same-directory sibling triggers the dedup hint
+    const second = runCli(['remember', 'dir/second', '-t', 'S', '--content', 'y'], env)
+    assert.equal(second.code, 0, second.stderr)
+    assert.match(second.stdout, /同目录下已有记忆（同主题请用相同 id 更新而非新建）：/)
+    assert.match(second.stdout, /- dir\/first/)
+    assert.doesNotMatch(second.stdout, /拼写不同/)
+
+    // a `-` vs `/` twin triggers the variant warning
+    runCli(['remember', 'handoff-x', '-t', 'Flat', '--content', 'z'], env)
+    const twin = runCli(['remember', 'handoff/x', '-t', 'Nested', '--content', 'w'], env)
+    assert.equal(twin.code, 0, twin.stderr)
+    assert.match(twin.stdout, /警告：已存在仅 \/ 与 - 拼写不同的疑似同主题记忆/)
+    assert.match(twin.stdout, /- handoff-x/)
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('nodes without edges keep the exact v1 remember/read output shape', async () => {
+  const env = await makeEnv()
+  try {
+    const saved = runCli(['remember', 'plain', '-t', 'Plain', '--content', '普通记忆'], env)
+    assert.equal(saved.code, 0, saved.stderr)
+    assert.doesNotMatch(saved.stdout, /关联|同目录|警告|提示/)
+    const read = runCli(['read', 'plain'], env)
+    assert.equal(read.code, 0, read.stderr)
+    assert.equal(read.stdout, '# Plain\n\n普通记忆\n')
+    const parsed = asJson(runCli(['read', 'plain', '--json'], env)) as { related: unknown[] }
+    assert.deepEqual(parsed.related, [])
+  } finally {
+    await env.cleanup()
+  }
+})

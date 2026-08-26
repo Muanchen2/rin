@@ -16,7 +16,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { GitBackend } from '../src/git-backend.ts'
-import { MemoryService } from '../src/memory-service.ts'
+import { MemoryService, appendRelatedIds, parseRelatedIds, similarIds, variantIds } from '../src/memory-service.ts'
 import { createNodeSpawn } from '../src/node-spawn.ts'
 
 interface TestBed {
@@ -491,4 +491,43 @@ test('listChain and loadChain enumerate every committed store with content', asy
   } finally {
     await bed.cleanup()
   }
+})
+
+test('parseRelatedIds reads half- and full-width colons, trims, and deduplicates', () => {
+  assert.deepEqual(parseRelatedIds('正文\n相关记忆: a, b、c'), ['a', 'b', 'c'])
+  assert.deepEqual(parseRelatedIds('正文\n相关记忆：a，b'), ['a', 'b'])
+  assert.deepEqual(parseRelatedIds('相关记忆: a, a, b'), ['a', 'b'])
+  assert.deepEqual(parseRelatedIds('相关记忆:a'), ['a'])
+  assert.deepEqual(parseRelatedIds('没有关联行'), [])
+  assert.deepEqual(parseRelatedIds('相关记忆: '), [])
+  // first matching line wins, mirroring the harness renderer
+  assert.deepEqual(parseRelatedIds('相关记忆: first\n其他\n相关记忆: second'), ['first'])
+})
+
+test('appendRelatedIds merges into the existing line without duplicates, or appends one', () => {
+  assert.equal(appendRelatedIds('正文 v1', ['a', 'b']), '正文 v1\n相关记忆: a, b')
+  // merges into an existing line, keeping the rest of the body untouched
+  const withLine = '目标: x\n进度: y\n相关记忆: a\n尾部'
+  assert.equal(appendRelatedIds(withLine, ['b', 'a']), '目标: x\n进度: y\n相关记忆: a, b\n尾部')
+  // already-present ids change nothing
+  assert.equal(appendRelatedIds('相关记忆: a, b', ['a']), '相关记忆: a, b')
+  // full-width colon line gets merged in place
+  assert.equal(appendRelatedIds('相关记忆：a', ['b']), '相关记忆：a, b')
+  // trailing newline of the body is not duplicated
+  assert.equal(appendRelatedIds('正文\n', ['a']), '正文\n相关记忆: a')
+  // ids containing `$` survive the merge
+  assert.equal(appendRelatedIds('正文', ['a$b']), '正文\n相关记忆: a$b')
+})
+
+test('variantIds folds - vs / boundaries; similarIds matches exact siblings only', () => {
+  const ids = ['handoff-x', 'handoff/x', 'other', 'env/a-b', 'env/a/b']
+  assert.deepEqual(variantIds(ids, 'handoff-x'), ['handoff/x'])
+  assert.deepEqual(variantIds(ids, 'env/a-b'), ['env/a/b'])
+  assert.deepEqual(variantIds(ids, 'other'), [])
+  // same-directory siblings: parent path must match exactly
+  assert.deepEqual(similarIds(ids, 'handoff-x'), ['other'])
+  // `env/a/b` sits in env/a, NOT in env — a boundary twin is not a sibling
+  assert.deepEqual(similarIds(ids, 'env/a-b'), [])
+  assert.deepEqual(similarIds(['root-a', 'root-b', 'env/c'], 'root-a'), ['root-b'])
+  assert.deepEqual(similarIds([...ids, 'env/a/x'], 'env/a/b'), ['env/a/x'])
 })

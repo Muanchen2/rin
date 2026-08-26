@@ -118,3 +118,31 @@ export interface SearchHit {
   readonly snippet: string
   readonly matchCount: number
 }
+
+/**
+ * One forward neighbor in the memory web: an id named in a node's
+ * `相关记忆:` line (the web's edge), resolved to its title.
+ * @param id - the neighbor node id.
+ * @param title - the neighbor's title; absent when the neighbor does not
+ *   exist (a dangling edge is kept and rendered as missing).
+ */
+export interface RelatedNode {
+  readonly id: string
+  readonly title?: string
+}
+
+/**
+ * Post-write hints attached to a successful `remember`: duplicate pressure
+ * and web-edge warnings. Every list is sorted and possibly empty.
+ * @param similar - existing ids sharing the written id's exact parent path
+ *   (same-directory siblings, self excluded).
+ * @param variants - existing ids differing from the written id only in `-`
+ *   vs `/` segment boundaries (likely one memo under two addresses).
+ * @param danglingRelated - ids requested via `--related` that do not exist;
+ *   they are still written as edges (forward references are allowed).
+ */
+export interface RememberHints {
+  readonly similar: string[]
+  readonly variants: string[]
+  readonly danglingRelated: string[]
+}
